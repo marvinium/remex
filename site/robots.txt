@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+User-agent: Bytespider
+Disallow: /
+
+Sitemap: @SITE_URL@/sitemap.xml

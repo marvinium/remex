@@ -1,0 +1,65 @@
+[package]
+name = "remex"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+default-run = "remex"
+
+[[bin]]
+name = "remex"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "process", "time", "io-util", "signal", "net"] }
+futures = "0.3"
+async-trait = "0.1"
+thiserror = "2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["preserve_order"] }
+regex = "1.13.1"
+globset = "0.4.19"
+ignore = "0.4"
+imagesize = { version = "0.15.0", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+rmcp = { version = "3.2.0", default-features = false, features = [
+    "client",
+    "transport-child-process",
+] }
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ring = { version = "0.17.14", default-features = false }
+idna_adapter = "~1.0"
+percent-encoding = "2.3.2"
+base64 = "0.22"
+tempfile = "3.27.0"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+portable-pty = "0.9.0"
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1.1.4", default-features = false, features = ["std", "process", "termios", "pty"] }
+nix = { version = "0.31", default-features = false, features = ["user"] }
+process-wrap = { version = "9.1.0", default-features = false, features = ["std", "tokio1", "process-session"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+missing_assert_message = "deny"
+needless_for_each = "deny"
+string_add = "deny"
+wildcard_imports = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+opt-level = "z"

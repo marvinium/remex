@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c0dbf4"/>
+      <stop offset="0.5" stop-color="#d6ecf9"/>
+      <stop offset="1" stop-color="#fff1e2"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.8" cy="0.72" r="0.5">
+      <stop offset="0" stop-color="#ffe7c4" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ffe7c4" stop-opacity="0"/>
+    </radialGradient>
+    <symbol id="bird" viewBox="-24 -34 44 68" overflow="visible">
+      <path d="M15 0C12-2.2 8-3 4-3C1-9-7-21-20-31C-13-20-8-10-5-3.2L-11-2.2L-19-6L-15 0L-19 6L-11 2.2L-5 3.2C-8 10-13 20-20 31C-7 21 1 9 4 3C8 3 12 2.2 15 0Z"/>
+    </symbol>
+    <mask id="cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="110" height="140">
+      <rect x="0" y="0" width="110" height="140" fill="#fff"/>
+      <path fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" d="M50.6 100 Q51 60 53.6 16"/>
+      <path fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" d="M63 68 L74 53 M59.5 91 L71 75 M45.5 66 L38 54"/>
+    </mask>
+  </defs>
+  <rect width="1200" height="630" fill="url(#sky)"/>
+  <rect width="1200" height="630" fill="url(#sun)"/>
+  <g transform="translate(1090 215) rotate(-14) scale(1.05)">
+    <path d="M0 0L-250-200M0 0L-250 200" fill="none" stroke="#152030" stroke-opacity="0.22" stroke-width="1.2" stroke-dasharray="1 7" stroke-linecap="round"/>
+    <g fill="#f18336">
+      <use href="#bird" x="-228" y="-195" width="34" height="52"/>
+      <use href="#bird" x="-228" y="143" width="34" height="52"/>
+      <use href="#bird" x="-156" y="-138" width="38" height="58"/>
+      <use href="#bird" x="-156" y="80" width="38" height="58"/>
+      <use href="#bird" x="-87" y="-85" width="42" height="64"/>
+      <use href="#bird" x="-87" y="21" width="42" height="64"/>
+    </g>
+    <use href="#bird" x="-30" y="-44" width="58" height="88" fill="#152030"/>
+  </g>
+  <g transform="translate(64 50) scale(0.42)">
+    <g transform="rotate(32 50 70)">
+      <path fill="#f18336" mask="url(#cuts)" d="M50 104 C41 90 40 50 47 22 C49 13 51.5 7.5 55 7 C60 7.5 73 40 71 72 C69 93 59 102 50 104 Z"/>
+      <path fill="none" stroke="#c9580f" stroke-width="3.6" stroke-linecap="round" d="M50 103 Q50.5 118 49 132"/>
+    </g>
+  </g>
+  <text x="112" y="91" fill="#152030" font-family="Avenir Next, Avenir, Segoe UI, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.3">Remex</text>
+  <text fill="#152030" font-family="Avenir Next, Avenir, Segoe UI, sans-serif" font-size="88" font-weight="700" letter-spacing="-3">
+    <tspan x="72" y="250">Coding wingmen for</tspan>
+    <tspan x="72" y="338">your coding agent.</tspan>
+  </text>
+  <text x="74" y="402" fill="#333e4d" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="27">Each Remex is a 3.3 MB binary that starts in 2.9 ms.</text>
+  <rect x="72" y="458" width="760" height="76" rx="18" fill="#101621"/>
+  <text x="102" y="506" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="24" fill="#e3e8ee"><tspan fill="#f8a052">$ </tspan>curl -fsSL https://remex.run/install.sh | sh</text>
+</svg>

@@ -1,0 +1,674 @@
+# The Tier-2 anti-false-positive corpus.
+#
+# WHAT THIS IS FOR
+#
+# The secret-redaction design stated the acceptance rule for the shape tier in its §5, and retired
+# with its implementation; the deferred-work ledger that followed it retired 2026-08-18 with every
+# item closed (the one recorded under-redaction is noted below): a shape pattern ships
+# only if its false-positive class is EMPTY on a checked-in corpus of real tool output. This is
+# that corpus, and crates/remex/tests/redaction_corpus.rs is the gate. The default-on posture of `[security] redact` is licensed by the gate; if the gate
+# is ever relaxed or skipped, the default flips to off in the same change.
+#
+# A pattern that fires on a line this corpus does not declare is REMOVED, or replaced by a
+# strictly-more-specific pattern that states a narrower claim about credential shape and passes the
+# corpus on its own merits. A lookaround, a negated alternation or a vocabulary carve-out added
+# because a specific line below matched is forbidden — that is a filter learning its test set.
+#
+# KEEPING-HONEST RULE (§8.1): any false positive found in the wild is added here in the SAME change
+# that removes or replaces the offending pattern. A fix without a corpus line is a fix that
+# regresses.
+#
+# REGENERATION
+#
+# scripts/regen-redaction-corpus.sh writes one file per section into a temp directory and reports
+# drift. It deliberately does NOT overwrite this file: the `#!expect` declarations below say which
+# spans are credentials, and a script that re-applied them would be a script deciding what counts
+# as a credential. Re-curating is a hand edit, reviewed like any other. The command behind each
+# section, and whether it was captured or synthesized:
+#
+#   01-cargo-lock-checksums    CAPTURED     grep -B2 'checksum' Cargo.lock | head -60
+#   01b-wheel-record-checksums FROZEN       numpy-2.5.1.dist-info/RECORD:1326-1330
+#   02-git-log-p               CAPTURED     git log -p --max-count=3 -- crates/remex/src/secrets.rs | head -120
+#   03-minified-js             SYNTHESIZED  python3 (in the script) — see below
+#   04-repo-credential-fixtures CAPTURED    grep -rn 'AKIA\|ghp_\|xox[baprs]-\|eyJ' crates/remex/src/memory_redact.rs | head -20
+#   05-pem-certificate         CAPTURED     openssl req -x509 -newkey rsa:2048 -keyout /dev/null -nodes -days 3650 -subj /CN=corpus.example.invalid
+#   06-docker-inspect          CAPTURED     docker inspect rust:1-slim | head -60
+#   06-kubectl-secret          SYNTHESIZED  kubectl get secret app-credentials -o yaml — see below
+#   07-env-example             SYNTHESIZED  cat .env.example — see below
+#   08-cargo-test              CAPTURED     cargo test -p remex --lib redact 2>&1 | tail -30
+#   08-grep-token              CAPTURED     grep -rn '\btoken\b' crates/remex/src/agent.rs crates/remex/src/config.rs | head -20
+#   08-ls-la                   CAPTURED     ls -la crates/remex/src | head -25
+#   08-third-party-python      FROZEN       huggingface_hub/_eval_results.py:57-66, httpx tests/models/test_url.py
+#   08-third-party-rust        FROZEN       aws-lc-rs-1.17.3/src/kem.rs:75-100
+#   09-pty-residue             CAPTURED     printf (in the script) into redaction-corpus-pty.bin
+#   10-fetched-page-text       SYNTHESIZED  an API docs page rendered to text, as an MCP reader tool returns it — see below
+#   10-fetched-json            SYNTHESIZED  a JSON API response, verbatim, as `curl` prints it — see below
+#
+# THE SYNTHESIZED SECTIONS, AND WHY THEY ARE NOT CAPTURES
+#
+# There are five; the two fetched sections have their own paragraph below.
+#
+# They are marked rather than quietly passed off as captures. 06-kubectl-secret needs a cluster,
+# which a developer laptop does not have. 07-env-example does not exist in this repository — the
+# category is about the file every OTHER repository has, which `read` and `cat` deliver constantly.
+# 03-minified-js has no honest source either: this repository contains no JavaScript, and the only
+# JS on a developer machine lives under eval/*/data/, which is gitignored benchmark data absent
+# from a clean checkout. Each reproduces the documented output shape; none is a claim about a
+# command that ran.
+#
+# THE TWO FETCHED SECTIONS
+#
+# A fetched page reaches the redactor through `mcp_call` (a reader or fetch tool on an MCP server)
+# or through `curl` in `shell`. Neither is on FILE_CONTENT_TOOLS, so both get both tiers. A reader
+# tool renders HTML to text before returning it, so `<script>`, `<meta>`, data URIs, srcset, CSP
+# nonces and SRI integrity are absent from what it returns. The dangerous shapes left are body
+# prose, shell and YAML examples from `<pre>`, tables, and link footnotes; 10-fetched-page-text
+# synthesizes those.
+#
+# They are SYNTHESIZED rather than captured from a real site: a corpus tied to one site's HTML on
+# one day rots with that site, and these sections claim a shape, not a page. The rendering step is
+# a Rust crate (html2text, width 100), not something a bash script can run, so the script keeps
+# both the HTML before rendering and the text after it.
+#
+# One recorded under-redaction, which is not a failure of this gate: JSON keys are quoted, so in
+# `"access_token": "…"` a `"` sits between the keyword and the `:`. assigned-secret and env-secret
+# both need the assignment right after the keyword, so no keyword pattern reaches JSON. The three
+# lines 10-fetched-json does redact rely on context-free whole-word patterns (github-token, jwt).
+# That is under-redaction, not a false positive, so it is outside what this corpus claims; widening
+# the keyword patterns to JSON is a shape widening and brings its own acceptance rule.
+#
+# THE FROZEN SECTIONS
+#
+# FROZEN means a real capture whose source a clean checkout does not have: ~/.cargo/registry, or a
+# gitignored benchmark venv under eval/. Re-running their command would make the corpus depend on
+# one machine's caches, so the bytes are pinned in the regeneration script with the file and line
+# range they came from. Two of the three are here because they are where the corpus found its
+# false positives in the wild — 01b caught `api-key` rewriting a wheel checksum line, and
+# 08-third-party-rust caught `env-secret` rewriting a struct literal in aws-lc-rs, which is a
+# transitive dependency of this very workspace.
+#
+# THE NON-UTF-8 SECTION LIVES IN A SIDECAR
+#
+# Category 9 (PTY escape residue) is raw bytes in redaction-corpus-pty.bin, not inline here: a text
+# file containing invalid UTF-8 is treated as binary by git, and a corpus whose diff nobody can
+# read is a corpus nobody audits. The test lossy-decodes the sidecar and appends it to the body,
+# which is exactly what the PTY read path does to the same bytes.
+#
+# ALREADY-REDACTED TEXT IS PART OF THE CORPUS
+#
+# Production text reaching the shape tier has already been through the Tier-1 pass, so some of it
+# carries `[REDACTED:env:VAR]` markers. Sections 06-kubectl-secret and 07-env-example carry such
+# lines. The shape table had never been run at scale over text it had already substituted, and
+# that is what production produces; a marker that a shape pattern then chewed on would be a
+# double-marking bug reaching the model.
+#
+# DIRECTIVE GRAMMAR
+#
+#   %%% <section>       starts a section. Not part of the body.
+#   #!expect <shape> — why
+#                       declares that the NEXT body line is expected to be rewritten, and that the
+#                       marker names <shape>. Everything after the shape name is the reason, which
+#                       belongs here rather than in a report nobody reads while editing this file.
+#                       Declarations are two-sided: an undeclared line that changes fails the gate,
+#                       and a declared line that stops changing fails it too, so a declaration
+#                       cannot rot into a blanket exemption.
+#   #!note <text>       continuation of the declaration above. Any `#!` line that is not `#!expect`
+#                       is dropped before the body is assembled.
+#
+# Everything from `%%% CORPUS %%%` down is body. A `#` anywhere below is ordinary content — the
+# .env.example and shell-comment lines start with one, and they are fed to the redactor like any
+# other line.
+%%% CORPUS %%%
+%%% 01-cargo-lock-checksums
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+--
+version = "1.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+--
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
+--
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819e7219dbd41043ac279b19830f2efc897156490d7fd6ea916720117ee66311"
+--
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "824a212faf96e9acacdbd09febd34438f8f711fb84e09a8916013cd7815ca28d"
+--
+version = "1.0.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
+--
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52ce7f38b242319f7cabaa6813055467063ecdc9d355bbb4ce0c68908cd8130e"
+--
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
+--
+version = "3.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
+--
+version = "1.0.104"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+--
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
+--
+version = "0.7.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+--
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0f477b951e452a0b6b4a10b53ccd569042d1d01729b519e02074a9c0958a063"
+--
+version = "0.4.42"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e79b3f8a79cccc2898f31920fc69f304859b3bd567490f75ebf51ae1c792a9ac"
+--
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5a71a6f37880a80d1d7f19efd781e4b5de42c88f0722cc13bcb6cc2cfe8476"
+--
+%%% 01b-wheel-record-checksums
+numpy/typing/tests/data/reveal/ufunclike.pyi,sha256=sk_HDVLeOoNeF4VOGHDI0iUT8YHeeOJjxyZTO4q0ddE,1346
+numpy/typing/tests/data/reveal/nditer.pyi,sha256=lMTFCFhrKPWQnjEjXOEyJTQIvXTZ0iBcOZKPvQhpEXk,2020
+numpy/typing/tests/data/reveal/nested_sequence.pyi,sha256=X6HpKMBFJpUCiChhBpTZYzOO4ZFhWsHpxlj2GkoIPBs,613
+numpy/typing/tests/data/reveal/numeric.pyi,sha256=xy-oLnQ0oRhCwxWJZeCrJvKGwkKsRkTUYRcQ8UZDlIU,5252
+%%% 02-git-log-p
+commit 7bb7c2bc60bef2789469326f6bca00953795eaf5
+Author: Marvin <marvin@example.com>
+Date:   Wed Aug 12 14:41:29 2026 +0800
+
+    feat,docs: rectification tranche 3 — capability surface plus two proposed designs
+    
+    Five code tasks and two design documents from docs/rectification.md §5
+    Tranche 3, each implemented and reviewed task-by-task (the wizard through a
+    fix round; each spec through two-to-three review rounds), then a
+    whole-branch review whose findings are fixed in the same change. One commit
+    because lib.rs, README and rectification.md span every task — no file-level
+    split builds at every intermediate commit.
+    
+    Design track (Status: proposed — these gate a future implementation
+    tranche, they change no behavior today):
+    
+    - docs/superpowers/specs/2026-08-12-mcp-design.md (691 lines). MCP as a
+      permission-model question first: read_only() is false unconditionally
+      (the MCP spec's own MUST-treat-annotations-as-untrusted), a new
+      WriteAction::Remote, the transport endpoint as a config-time egress
+      decision rather than a per-call allowlist entry, deny-by-default grants
+      that need zero permission.rs changes, and a trust gate keyed on
+      project-layer SPAWN-DETERMINING keys — the review-found predicate that
+      survives a project layer overwriting `command` on a user-declared server.
+    - docs/superpowers/specs/2026-08-12-secret-redaction-design.md (483 lines).
+      One redaction seam covering five sinks, two tiers (exact-match on
+      secret-named env values incl. base64/percent encodings; memory_redact's
+      shapes for bash/web_fetch), a zero-false-positive corpus gate that
+      licenses the default-on posture, and shell_env_policy that strips secret
+      env names from model-run subprocesses but never from the user's own
+      shell.
+    
+    Code track:
+    
+    - /init composes one normal model turn to explore the repo and write
+      AGENTS.md; refuses when one exists; the registry sweep keeps the
+      command/completion/README trio in lockstep.
+    - /export [path] writes the session transcript to markdown: header with
+      identity/model/token totals, tool calls as the transcript's one-line
+      summaries, tool results as their own content truncated past 4,000 bytes,
+      goal frames included — a verbatim export deliberately reads the on-disk
+      records that resume deliberately filters, and both sides now say so.
+    - CI gained an eval-harness smoke step (scripted backend, no key, negative-
+      control-verified locally); both benchmark runners build and measure
+      --release; the startup baseline is documented as not-wired with the
+      measured reason (binary-size headroom 1.38x on aarch64-only baselines,
+      not time variance).
+    - scripts/real-model-smoke.sh: the A11 harness — four real checks (a -p
+      turn, a script-verified tool call, an eval drive, the memory read half
+      via a seeded store) and three explicit SKIPs for what has no headless
+      path yet (goal loop, fold, drain). Its PASS says out loud that it does
+      not close MF §5; the run itself is still owed.
+    - First-run onboarding wizard: on an interactive fresh machine (no config
+      at either layer, no key anywhere, not -p/--no-trust/scripted) a
+      provider picker seeded from --provider, a no-echo key paste, a model
+      default seeded from --model only when the picked provider matches, then
+      keychain storage plus a minimal config.toml — or an export-line hint and
+      nothing persisted when no keychain exists. Esc skips at every step
+      (including control-character answers at the model prompt, which
+      previously persisted \x1b as a model id — review-found). The wizard's
+      keychain presence probe and store are the posture's one ungated touch,
+      bounded to no-config runs and documented in secrets.rs and README both.
+    
+    Gates on the final state (controller-run): cargo test --workspace 1431
+    passed / 0 failed; -p remex-core --no-default-features 949/0; both clippy
+    runs clean under -D warnings. New coverage includes a real-PTY wizard test
+    (renders, arrow-navigates, Esc-skips, exits through the ordinary
+    missing-key error).
+    
+    Still open, recorded honestly: the A11 run itself; /rewind //undo
+    //sessions; LSP; hooks; the specs' implementation (tranche 4); D2's
+    /export-is-a-secret-sink residue, which closes with redact-before-persist.
+    
+    Co-Authored-By: A Bot <noreply@example.com>
+
+diff --git a/crates/remex-core/src/secrets.rs b/crates/remex-core/src/secrets.rs
+index e43c2e2..ed0e16f 100644
+--- a/crates/remex-core/src/secrets.rs
++++ b/crates/remex-core/src/secrets.rs
+@@ -32,7 +32,24 @@
+ //! the keychain — and possibly raising an OS unlock prompt — on every start.)
+ //!
+ //! Resolution is additionally gated on `[secrets] keyring = true`, so a user who has not opted in
+-//! never has their keychain accessed at all.
++//! never has their keychain read *for a key*.
++//!
++//! There is exactly one read that is not gated on the opt-in, and it is bounded on every axis: the
++//! first-run setup wizard's "does this user already have a key anywhere?" probe
++//! (`remex-tui`'s `onboarding::any_provider_key_present`), which decides whether to offer setup at
++//! all. It runs only on a run with **no `config.toml` at either layer** — precisely the situation in
++//! which no user could have written the opt-in, so gating it on the opt-in would make it dead code
++//! and every fresh install would be greeted by a setup wizard it does not need. It is a **presence**
++//! check: the value is discarded and never enters the session (a stored key still has to come
++//! through the gated rung above to be used). Absent accounts read back as "no entry" without an OS
++//! unlock prompt, so an empty keychain notices nothing — and a machine that has a config, which is
++//! every machine after the first run, is never touched by it.
++//!
++//! The same wizard also **writes** without the opt-in, under the same bound: a completed setup
++//! stores the key the user just pasted and then writes `[secrets] keyring = true` into the config it
++//! creates. That is not a gate violation but the act of opting in — requiring the opt-in to already
++//! exist would mean no wizard could ever create one — and it happens only on an explicit answer to
++//! an explicit question, never as a side effect of starting up.
+ //!
+ //! # No keychain here (headless Linux, CI, containers, Windows)
+ //!
+
+commit 683ff486c759eb07ec35dd0f9868647b01c36432
+Author: Marvin <marvin@example.com>
+Date:   Thu Aug 6 11:21:18 2026 +0800
+
+    feat(memory): persistence, and the injected block that denies its own authority
+    
+    memory_store.rs is the filesystem half: load every entry under
+    .remex/memory/, apply one MergeOutcome, and keep the rejection ledger.
+    
+    Three behaviors there are deliberate. A malformed file degrades to a reported
+    LoadFailure rather than failing the load — a hand-edited typo must skip one
+    entry, never leave memory silently empty. Identity beats naming: the writer
+    locates an entry's file by its parsed id, so a hand-renamed file updates in
+    place instead of forking a copy, and a name occupied by anything else (another
+%%% 03-minified-js
+!function(e){var t={};function n(r){if(t[r])return t[r].exports;var o=t[r]={i:r,l:!1,exports:{}};return e[r].call(o.exports,o,o.exports,n),o.l=!0,o.exports}n.m=e,n.c=t,n.d=function(e,t,r){n.o(e,t)||Object.defineProperty(e,t,{enumerable:!0,get:r})},n.p="/static/js/",n(n.s=42)}([function(e,t,n){"use strict";var r=n(7),o=n(19),i=r.a.env;t.apiKey=i.NEXT_PUBLIC_API_KEY,t.token=o(5).slice(0,8),t.secret=r.a.i18n||"",t.password=null,t.session={key:"sid",maxAge:2592e3};}])
+{"runtime~main":"8f4c1b2e9a7d3c60","vendors~app":"3a91ef07bd42c5189e6f","pages/settings/api-keys":"c07f13aa9be24d5081cf","pages/login":"5d2e8b74"}
+{"version":3,"file":"main.min.js","sources":["index.js"],"names":[],"mappings":"AAAA,CACK,EAEU,GAGe,IAIoB,KAKE;MAMO,AAOY,CAQiB,EASsB,GAUI,IAAS;KACc,MAEmB,AAGC,CAIM,EAKW,GAMgB;IAOqB,KAQG,MASQ,AAUa,CAAkB,EACA;GAEK,IAGU,KAIe,MAKoB,AAME,CAOO;EAQY,GASiB,IAUsB,KAAI,MACS,AAEc;CAGmB,EAIC,GAKM,IAMW,KAOgB,MAQqB;AASG,CAUQ,EAAa,GACkB,IAEA,KAGK;MAIU,AAKe,CAMoB,EAOE,GAQO,IASY;KAUiB,MAAsB,AACI,CAES,EAGc,GAImB"}
+%%% 04-repo-credential-fixtures
+#!expect jwt — three base64 segments, the first `eyJ`: a JWT by construction.
+crates/remex-core/src/memory_redact.rs:117:                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+crates/remex-core/src/memory_redact.rs:118:                // Three base64 segments with dots, but the first does not start with `eyJ` so it
+crates/remex-core/src/memory_redact.rs:120:                "aGVsbG8.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+#!expect aws-access-key — AKIA + 16 uppercase alnum is a syntactically valid AWS key id.
+crates/remex-core/src/memory_redact.rs:124:                "AKIAIOSFODNN7EXAMPLE",
+crates/remex-core/src/memory_redact.rs:125:                // Correct AKIA prefix, 15-char uppercase run — one short of the required 16.
+crates/remex-core/src/memory_redact.rs:126:                "AKIAIOSFODNN7EXAMPL",
+#!expect github-token — `ghp_` + 36 alnum, GitHub's documented PAT format.
+crates/remex-core/src/memory_redact.rs:130:                "ghp_016C7e42F292c6912E7710c838347Ae178B4a",
+crates/remex-core/src/memory_redact.rs:131:                // Correct ghp_ prefix, 35-char alphanumeric run — one short of the required 36.
+crates/remex-core/src/memory_redact.rs:132:                "ghp_016C7e42F292c6912E7710c838347Ae178B",
+#!expect slack-token — `xoxb-` prefix, Slack's documented bot-token format.
+crates/remex-core/src/memory_redact.rs:136:                "xoxb-263594206564-2343594206574-FGqddMF8t08v8N7Oq",
+crates/remex-core/src/memory_redact.rs:137:                // Correct xoxb- prefix, 9-char run — one short of the required 10.
+crates/remex-core/src/memory_redact.rs:138:                "xoxb-263594206",
+#!expect aws-access-key — same key id, reached through prose rather than a literal.
+crates/remex-core/src/memory_redact.rs:267:            apply(&mut c, "the key is AKIAIOSFODNN7EXAMPLE".into());
+#!expect aws-access-key — same key id, one element of a vec literal.
+crates/remex-core/src/memory_redact.rs:283:        c.evidence = vec!["sess-1".into(), "AKIAIOSFODNN7EXAMPLE".into(), "commit-abc".into()];
+%%% 05-pem-certificate
+-----BEGIN CERTIFICATE-----
+MIICvjCCAaYCCQCiotJkhrrQ3zANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZj
+b3JwdXMuZXhhbXBsZS5pbnZhbGlkMB4XDTI2MDgxMjA4MDgxMFoXDTM2MDgwOTA4
+MDgxMFowITEfMB0GA1UEAwwWY29ycHVzLmV4YW1wbGUuaW52YWxpZDCCASIwDQYJ
+KoZIhvcNAQEBBQADggEPADCCAQoCggEBAKWQhGDZMqdIbVYXW3lm2V2p9yPT787X
+7Wu4RY8FQlNcmxjsgMcuFJkYPEpReQBLaG6RK3D2pk9oWsgPztbxytpKyfhsST9y
+RUjQhsGVIKfqyAh5dcwKvz5rpS6SousVxjucOm+18LPlyEy1vx2jc+XRcYC4weVP
+W37ZOwNhjqjOL0LvPnNs/rl1U4LCazHA4mUwkweLxjIhtQEMk3VLAnFVr75P3V3n
+r+abyBS6hvR6PDjct6VT7UMX918BR6MZFW54qN+RFDVZGU/TwXUbvjDhw1lGLn4W
+iGJ+nCcSPHpUaqAI5GyQZPctrfh9m1wQ9KSvod7pJ/Dtf7LGaai8vj0CAwEAATAN
+BgkqhkiG9w0BAQsFAAOCAQEANrCTt27YeDRAZA4slg3dgl4zz0Wa1tDjnJN40cei
+slY4ABCKWR3eLTP6XQ9wsiT//tLRYlmKMv+EuO9KJziYL7qr7e/Hg3gXhQwFQ+uX
+VdXG3EFYv1xBbDP6E98ic7OVz2mPIFrO2VV7z1pVJNPnNFJtgSgIgQKWrSRxMkBo
+n+nrvyuHUP18GsathctnpVJnBuU4MTLdgkr1YXywd1fh3CTE+pvcEQeazBh2JJ19
+aAqqMFFUhZGFaG0wiXo4HVpxrplov3US15FiNgyWyWTSGYqT6x85WXQmWcC1UcUO
+f6Y1HHm6vr2XCWkPeken96iVMuryB2WKwU9M7/EH8Fh8uA==
+-----END CERTIFICATE-----
+%%% 06-docker-inspect
+[
+    {
+        "Id": "sha256:5c6f46a6e4472ab1ca7ba7d494e6677f2f219ebc02f32025d3986f057635ec9c",
+        "RepoTags": [
+            "rust:1-slim"
+        ],
+        "RepoDigests": [
+            "rust@sha256:5c6f46a6e4472ab1ca7ba7d494e6677f2f219ebc02f32025d3986f057635ec9c"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-07-16T18:39:12.079094414Z",
+        "Config": {
+            "Env": [
+                "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "RUSTUP_HOME=/usr/local/rustup",
+                "CARGO_HOME=/usr/local/cargo",
+                "RUST_VERSION=1.97.1"
+            ],
+            "Cmd": [
+                "bash"
+            ],
+            "Labels": {
+                "org.opencontainers.image.source": "https://github.com/rust-lang/docker-rust"
+            }
+        },
+        "Architecture": "arm64",
+        "Variant": "v8",
+        "Os": "linux",
+        "Size": 284606899,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:4e6fee325600a0377566ca159a4da9833f6e35e04eaa4194c47dd3b2fe901717",
+                "sha256:b62f4dc30ab22e5332126e33e4c8de26f5f088a09f3d6ec4bb2de05764d09536"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-08-04T02:22:01.027457573Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:5c6f46a6e4472ab1ca7ba7d494e6677f2f219ebc02f32025d3986f057635ec9c",
+            "size": 9043
+        },
+        "Identity": {
+            "Pull": [
+                {
+                    "Repository": "docker.io/library/rust"
+                }
+            ]
+        }
+    }
+]
+%%% 06-kubectl-secret
+apiVersion: v1
+data:
+  .dockerconfigjson: eyJhdXRocyI6eyJyZWdpc3RyeS5leGFtcGxlIjp7fX19
+#!expect assigned-secret — a Secret manifest's `data` value: base64 after a key: operator.
+  api_key: QUtJQUlPU0ZPRE5ON0VYQU1QTEU=
+  database_url: cG9zdGdyZXM6Ly9hcHA6c2VjcmV0QGRiLmxvY2FsOjU0MzIvYXBw
+#!expect assigned-secret — same, and it decodes to a GitHub PAT.
+  token: Z2hwXzAxNkM3ZTQyRjI5MmM2OTEyRTc3MTBjODM4MzQ3QWUxNzhCNGE=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-08-12T07:51:09Z"
+  name: app-credentials
+  namespace: default
+  resourceVersion: "184203311"
+  uid: 3f2b91ce-6d4a-4f0e-9b17-2c5a7e0d8841
+type: Opaque
+---
+# The same command's second document, as it looks AFTER the Tier-1 pass has substituted the values
+# it knew. This is what the shape tier actually receives in production, and until this corpus
+# existed the table had never been run at scale over its own upstream's output.
+apiVersion: v1
+data:
+  api_key: [REDACTED:env:AWS_ACCESS_KEY_ID]
+  token: [REDACTED:env:GITHUB_TOKEN]
+kind: Secret
+metadata:
+  name: app-credentials-rotated
+type: Opaque
+%%% 07-env-example
+# Copy to .env and fill in. Nothing here is a real value.
+DATABASE_URL=postgres://user:changeme@localhost:5432/app_development
+GITHUB_TOKEN=ghp_your_personal_access_token_here
+#!expect aws-access-key — AWS's own documentation key. The vendor-prefix patterns carry no
+#!note placeholder exclusion by design (memory_redact asserts this exact string redacts), and
+#!note the line loses nothing an agent needs: the variable name and the shape both survive.
+AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+AWS_SECRET_ACCESS_KEY=<your-secret-access-key>
+STRIPE_SECRET_KEY=sk_test_REPLACE_ME_WITH_A_REAL_KEY
+SESSION_SECRET=please-generate-with-openssl-rand-hex-32
+SMTP_PASSWORD=xxxxxxxxxxxxxxxxxxxxxxxx
+SENTRY_DSN=${SENTRY_DSN}
+API_KEY_FILE=config/credentials/api-key.json
+
+# And the tail of `cat .env` run through the bash tool, after the Tier-1 pass: the real file, not
+# the example, with the values remex already knew substituted out.
+GITHUB_TOKEN=[REDACTED:env:GITHUB_TOKEN]
+DATABASE_URL=postgres://app:[REDACTED:env:PGPASSWORD]@db.internal:5432/app
+export OPENAI_API_KEY="[REDACTED:env:OPENAI_API_KEY]"
+%%% 08-cargo-test
+test config::tests::security_redaction_defaults_are_on ... ok
+test redact::tests::a_name_that_does_not_match_is_not_indexed ... ok
+test memory_redact::tests::a_clean_candidate_is_left_alone ... ok
+test redact::tests::a_known_env_value_is_redacted_everywhere_and_named_by_variable ... ok
+test redact::tests::a_value_whose_percent_form_equals_its_raw_form_is_indexed_once ... ok
+test redact::tests::an_empty_index_and_a_clean_text_report_nothing ... ok
+test redact::tests::base64_matches_a_known_vector ... ok
+test memory_store::tests::redaction_precedes_first_disk_write ... ok
+test memory_redact::tests::references_and_placeholders_survive_untouched ... ok
+test redact::tests::the_always_list_is_indexed_regardless_of_the_patterns ... ok
+test memory_redact::tests::evidence_is_redacted_elementwise_and_keeps_its_length ... ok
+test memory_redact::tests::a_hit_in_the_claim_or_the_key_or_the_command_guts_the_candidate ... ok
+test redact::tests::the_debug_impl_does_not_print_values ... ok
+test redact::tests::the_master_switch_and_the_shape_switch_are_separable ... ok
+test redact::tests::the_never_strip_floor_covers_the_names_the_spec_lists ... ok
+test redact::tests::the_never_strip_floor_is_exact_outside_the_locale_family ... ok
+test redact::tests::the_longest_needle_wins ... ok
+test redact::tests::base64_and_percent_encoded_forms_are_redacted ... ok
+test redact::tests::the_values_scope_skips_the_shape_tier ... ok
+test secrets::tests::secret_string_is_redacted_in_debug_and_display ... ok
+test memory_redact::tests::redaction_is_idempotent ... ok
+test memory_redact::tests::a_hit_in_a_context_field_is_redacted_not_gutted ... ok
+test redact::tests::the_trailer_reads_as_the_design_wrote_it ... ok
+test redact::tests::the_tier_one_guard_table_holds ... ok
+test redact::tests::the_shape_tier_alone_is_idempotent ... ok
+test redact::tests::redaction_is_idempotent_across_both_tiers ... ok
+test memory_redact::tests::every_pattern_matches_its_sample_and_spares_its_counter_sample ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 939 filtered out; finished in 0.02s
+
+%%% 08-grep-token
+crates/remex-core/src/agent.rs:558:    // token counts but not which model produced them, so re-pricing them would be a guess. The
+crates/remex-core/src/agent.rs:1402:    /// Record one request's token usage and attribute its cost to `bucket`.
+crates/remex-core/src/agent.rs:2079:    /// While the provider's last reported prompt-token count still describes the current history,
+crates/remex-core/src/agent.rs:3999:    /// - **Cost visibility**: child token usage is folded into the parent's cumulative totals
+crates/remex-core/src/agent.rs:4190:        // Fold the child's token cost into the parent's cumulative totals (footer visibility). The
+crates/remex-core/src/config.rs:771:    /// The model's context-window token cap (used to estimate the watermark).
+%%% 08-ls-la
+total 3752
+drwxr-xr-x@ 56 marvin  staff    1792 Aug 12 16:07 .
+drwxr-xr-x@  6 marvin  staff     192 Aug  6 15:17 ..
+-rw-r--r--@  1 marvin  staff  268183 Aug 12 10:14 agent.rs
+-rw-r--r--@  1 marvin  staff    5674 Jul 27 17:23 agents.rs
+-rw-r--r--@  1 marvin  staff    8908 Aug 11 15:51 openai.rs
+-rw-r--r--@  1 marvin  staff   12499 Aug  6 14:02 backend_factory.rs
+-rw-r--r--@  1 marvin  staff   12759 Aug  4 10:49 backend.rs
+-rw-r--r--@  1 marvin  staff   72473 Aug  4 16:21 bash_analysis.rs
+-rw-r--r--@  1 marvin  staff   36138 Aug  4 16:21 bash_parse.rs
+-rw-r--r--@  1 marvin  staff   14464 Aug  3 15:32 cache_shape.rs
+-rw-r--r--@  1 marvin  staff   17192 Aug 11 16:17 catalog.rs
+-rw-r--r--@  1 marvin  staff   37356 Aug  4 16:59 classifier.rs
+-rw-r--r--@  1 marvin  staff   10851 Aug  7 12:40 command_runner.rs
+-rw-r--r--@  1 marvin  staff    7070 Aug  3 12:37 commands.rs
+-rw-r--r--@  1 marvin  staff  201145 Aug 12 15:36 config.rs
+-rw-r--r--@  1 marvin  staff   23939 Aug  4 10:49 context_budget.rs
+-rw-r--r--@  1 marvin  staff   71232 Aug  6 15:29 context.rs
+-rw-r--r--@  1 marvin  staff    7958 Aug  3 12:37 debug_log.rs
+-rw-r--r--@  1 marvin  staff   11871 Aug 11 15:51 deepseek.rs
+-rw-r--r--@  1 marvin  staff    7099 Aug  3 15:39 dispatch.rs
+-rw-r--r--@  1 marvin  staff    1388 Aug  5 09:38 error.rs
+-rw-r--r--@  1 marvin  staff   18883 Aug 12 12:52 export.rs
+-rw-r--r--@  1 marvin  staff    7343 Aug 11 15:51 gemini.rs
+-rw-r--r--@  1 marvin  staff   30230 Aug 11 12:51 goal.rs
+%%% 08-third-party-python
+        >>> result = EvalResultEntry(
+        ...     dataset_id="cais/hle",
+        ...     task_id="default",
+        ...     value=20.90,
+        ...     dataset_revision="5503434ddd753f426f4b38109466949a1217c2bb",
+#!expect env-secret — a docstring example, but a real JWT header segment assigned to a *_token
+#!note name. No shape claim separates a documentation token from a live one; §3 rules that
+#!note placeholder detection is vocabulary-based, and this value is not in the vocabulary.
+        ...     verify_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+        ...     date="2025-01-15T10:30:00Z",
+        ...     source_url="https://huggingface.co/datasets/cais/hle",
+        ... )
+#!expect url-credentials — the run between `user:` and `@` is a password by POSITION, which is
+#!note why this pattern needs no 20-char floor.
+    url = httpx.URL("HTTPS://jo%40email.com:a%20secret@xn--mller-kva.de:1234/pa%20th?search=ab")
+#!expect url-credentials — same URL, same position.
+    assert url == "https://jo%40email.com:a%20secret@www.example.com"
+    assert url.userinfo == b"jo@email.com:a secret"
+%%% 08-third-party-rust
+/// NIST FIPS 203 ML-KEM-512 algorithm.
+pub const ML_KEM_512: Algorithm<AlgorithmId> = Algorithm {
+    id: AlgorithmId::MlKem512,
+    decapsulate_key_size: ML_KEM_512_SECRET_KEY_LENGTH,
+    encapsulate_key_size: ML_KEM_512_PUBLIC_KEY_LENGTH,
+    ciphertext_size: ML_KEM_512_CIPHERTEXT_LENGTH,
+    shared_secret_size: ML_KEM_512_SHARED_SECRET_LENGTH,
+};
+
+/// NIST FIPS 203 ML-KEM-1024 algorithm.
+pub const ML_KEM_1024: Algorithm<AlgorithmId> = Algorithm {
+    id: AlgorithmId::MlKem1024,
+    decapsulate_key_size: ML_KEM_1024_SECRET_KEY_LENGTH,
+    encapsulate_key_size: ML_KEM_1024_PUBLIC_KEY_LENGTH,
+    ciphertext_size: ML_KEM_1024_CIPHERTEXT_LENGTH,
+    shared_secret_size: ML_KEM_1024_SHARED_SECRET_LENGTH,
+};
+
+%%% 10-fetched-page-text
+HTTP 200
+
+[Docs][1] [Authentication][2] [Pricing][3]
+
+# Authenticating to the Widget API
+
+Every request must carry a bearer token. Create one in the dashboard under [Settings → API keys][4];
+the value is shown once and stored hashed, so rotate it if you lose it. Tokens issued before
+2026-03-01 expire on 2026-09-01.
+
+## Example request
+
+`curl https://api.widget.example/v2/widgets \
+#!expect api-key — `sk-` + 20+ opaque chars, the spelling vendors document. Whole-word patterns ignore placeholder
+#!note words, so a documented sample key and a real key look the same here; the AKIA line in 07-env-example set the precedent.
+  -H "Authorization: Bearer sk-widget-8Kq2mWvT4bYnZ7rLpD8sJfH3gAcE5uQ1oI6" \
+  -H "Content-Type: application/json"`
+
+## Response headers
+
+─────────────────────┬────────────────────────────────
+Header               │Example                         
+─────────────────────┼────────────────────────────────
+ETag                 │W/"686897696a7c876b7e1c8f2d4a5b"
+─────────────────────┼────────────────────────────────
+X-Request-Id         │01JB7K9M2QX4YV6ZC8NRT3PWDF      
+─────────────────────┼────────────────────────────────
+X-RateLimit-Remaining│4997                            
+─────────────────────┴────────────────────────────────
+
+## Storing the token
+
+Keep the value out of source control. The usual pattern is an environment variable:
+
+`export WIDGET_API_TOKEN="$(pass show widget/api)"
+widget-cli sync --token "$WIDGET_API_TOKEN"`
+
+If you must inline it for a one-off script, the file to edit is
+config/credentials/widget-api-key.json and nothing else.
+
+A database connection string takes the form postgres://USER:PASSWORD@HOST:5432/DB, as in
+postgres://user:password@localhost:5432/widgets. A GitHub fine-grained token starts with
+github_pat_, a classic one with ghp_.
+
+Release archives are signed; verify them against this key:
+
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mQENBGV0c3QBCAC7VJTUt9Us8cKjMzEfYyjiWA4R4/M2bS1GB4t7NXp98C3SC6dV
+=x1Yz
+-----END PGP PUBLIC KEY BLOCK-----
+
+## Configuration file
+
+`widget:
+  api_key: ${WIDGET_API_KEY}
+  token: your-token-here
+  password: hunter2
+  secret: correct-horse-battery-staple
+#!expect url-credentials — the span between `user:` and `@`; its position is the evidence.
+  database_url: postgres://widget:s3cr3t-pa55w0rd@db.example:5432/app`
+
+The webhook signature is sent as
+sha256=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 and the callback lands on
+#!expect assigned-secret — the opaque value after `token=` in a query string: keyword, assignment, and mixed classes.
+https://example.com/callback?state=Xk92Lp&token=Qx7K2mQ7vT4bYnZ7rLpD8sJfH3 before the session
+begins.
+
+## Errors
+
+A request with a stale credential answers `401 {"error":"invalid_token"}`. A request with no
+`Authorization` header at all answers `403`.
+
+[The authorization code flow, drawn as four boxes] The authorization code flow.
+
+© 2026 Widget, Inc. · [Privacy][5]
+
+[1]: /docs
+[2]: /docs/auth
+[3]: /pricing
+[4]: /settings/api-keys
+[5]: /legal/privacy
+
+%%% 10-fetched-json
+HTTP 200
+
+{
+  "token_type": "Bearer",
+  "expires_in": 3599,
+  "scope": "repo read:org gist",
+#!expect github-token — a `gh[pousr]_` prefix + 36+ chars, whatever field it lands in.
+  "access_token": "ghu_016C7e42F292c6912E7710c838347Ae178B4a",
+#!expect github-token — a `gh[pousr]_` prefix + 36+ chars, whatever field it lands in.
+  "refresh_token": "ghr_1B4a19867b21656C7e42F292c6912E7710c838347Ae178B4a19867b21656c",
+#!expect jwt — three base64 segments, the first `eyJ`: a JWT by construction.
+  "id_token": "eyJhbGciOiJSUzI1NiIsImtpZCI6IjFlOWdkazcifQ.eyJzdWIiOiIyNDgyODk3NjEwMDEiLCJuYW1lIjoiSmFuZSBEb2UifQ.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+  "created_at": "2026-08-17T09:14:22Z"
+}
+{
+#!expect env-secret — a `*_token` JSON key, its closing quote, `:`, then an opaque mixed-class
+#!note body: the JSON spelling of the same declaration the YAML and env spellings make.
+  "access_token": "ya29.a0AfB_hK3mQ9vX2pL7wR4tN8sJ1dF6gB0cY5zE",
+  "expires_in": 3599,
+  "token_type": "Bearer"
+}
+{
+  "id": 5832316,
+  "node_id": "MDQ6VXNlcjU4MzIzMTY=",
+  "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+  "url": "https://api.example.com/repos/acme/widget/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+  "avatar_url": "https://avatars.example.com/u/5832316?v=4",
+  "etag": "W/\"686897696a7c876b7e1c8f2d4a5b\"",
+  "html_url": "https://example.com/acme/widget/blob/main/config/credentials/api-key.json",
+  "secret_scanning": {"status": "enabled"},
+  "signature": "MEUCIQDf8kSj9mQ2wV7xY4pL6nR3tZ8cB1vN5hG0aK2eS4uI9wIgX3mP7qT1yU5oW8dF2gH6jK4lZ0nB9cV3xR7tY1sA2e",
+  "message": "rotate the deploy token before 2026-09-01"
+}

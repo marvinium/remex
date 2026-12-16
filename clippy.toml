@@ -1,0 +1,8 @@
+disallowed-methods = [
+  { path = "std::sync::PoisonError::into_inner", reason = "a poisoned lock may hold half-written data; let the panic through with expect" },
+  { path = "std::sync::PoisonError::get_ref", reason = "a poisoned lock may hold half-written data; let the panic through with expect" },
+  { path = "std::sync::PoisonError::get_mut", reason = "a poisoned lock may hold half-written data; let the panic through with expect" },
+  { path = "std::sync::Mutex::clear_poison", reason = "a poisoned lock may hold half-written data; let the panic through with expect" },
+  { path = "std::sync::RwLock::clear_poison", reason = "a poisoned lock may hold half-written data; let the panic through with expect" },
+  { path = "std::panic::catch_unwind", reason = "code must not rely on catching a panic" },
+]
