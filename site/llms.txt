@@ -10,7 +10,7 @@ Install with one line:
 curl -fsSL @SITE_URL@/install.sh | sh
 ```
 
-This installs Remex and the remex skill into the skills directory of each agent it finds, or into `~/.agents/skills` when it finds none. With Rex, the terminal multiplexer the lead drives wingmen through, it also runs `rex skill setup`; without Rex, it prints where to get it. Remex then upgrades itself once a day. Then set the API key of the model provider in use, as the installer prints, and ask the lead to use Remex wingmen. The lead knows how from the skill and answers further questions.
+This installs Remex and the Remex skill into the skills directory of each agent it finds, or into `~/.agents/skills` when it finds none. With Rex, the terminal multiplexer the lead drives wingmen through, it also runs `rex skill setup`; without Rex, it prints where to get it. Remex then upgrades itself once a day. Then ask the lead to set up Remex: it writes the config for a gateway, adds the Remex lines to the Rex config, and names the API key to set. After that, ask it to use Remex wingmen. The lead knows how from the skill and answers further questions.
 
 ## Links
 

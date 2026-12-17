@@ -1,0 +1,32 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - name: Clone the tag
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-darwin
+      - name: Build without the token
+        run: cargo build --release --locked --target aarch64-apple-darwin
+      - name: Set up git for publishing the site
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh auth setup-git
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898283+github-actions[bot]@users.noreply.github.com'
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/release.sh --publish "$GITHUB_REF_NAME"

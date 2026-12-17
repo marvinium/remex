@@ -7,6 +7,8 @@ description: The lead's skill for tasking Remex wingmen through Rex. Load it bef
 
 Remex is a wingman, a terminal coding agent that does one scoped task per turn and stops. You are its lead, the coding agent your user runs: you plan, brief, answer, and verify. Drive it with `rex`, the command line of the Rex terminal you run in; Rex's own skill covers `rex` itself. `$REX_BLOCK` names your pane.
 
+When your user asks you to install or set up Remex, follow [Set up Remex for your user](references/setup.md#set-up-remex-for-your-user).
+
 ## Launch
 
 ```sh
@@ -132,7 +134,7 @@ You are a blocked wingman's user.
 
 Read one only when the task needs it.
 
-- [Setup](references/setup.md): installing Remex and Rex, upgrading, keys, providers, the resume rule, the reaper and the panel.
+- [Setup](references/setup.md): setting up Remex for your user, installing Remex and Rex, upgrading, keys, providers, the resume rule, the reaper and the panel.
 - [Configuration](references/configuration.md): providers, models, MCP, skills, `AGENTS.md`, built-in tools.
 - [Contract details](references/contract.md): command line, exit codes, environment, console keys, Program Resume, context, images.
 - [Security and privacy](references/security.md): what Remex reaches, where data goes, sandboxing.

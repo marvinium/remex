@@ -4,7 +4,7 @@ set -euo pipefail
 print_usage() {
     cat <<'EOF'
 
-real-model-smoke.sh — run remex's console against a REAL model, once, on purpose.
+real-model-smoke.sh — run Remex's console against a REAL model, once, on purpose.
 
 What a PASS means here
 ----------------------
@@ -31,8 +31,8 @@ still applies, because the point is to reach the provider the user actually has.
 
 Which model
 -----------
-remex runs the default model from the user's config and reads its key itself; --model ID passes
-through as remex's --model, for example PROVIDER/ID.
+Remex runs the default model from the user's config and reads its key itself; --model ID passes
+through as Remex's --model, for example PROVIDER/ID.
 
 Cost
 ----
@@ -136,7 +136,7 @@ capture() {
     return "$rc"
 }
 
-say "remex real-model smoke — $TIMESTAMP"
+say "Remex real-model smoke — $TIMESTAMP"
 say "repo:   $REPO_ROOT"
 say "output: $OUT_DIR"
 
@@ -182,7 +182,7 @@ export XDG_DATA_HOME="$DATA_ROOT"
 
 git -C "$PROJECT" init -q
 git -C "$PROJECT" config user.email smoke@example.invalid
-git -C "$PROJECT" config user.name "remex smoke"
+git -C "$PROJECT" config user.name "Remex smoke"
 printf '# smoke\n\nA throwaway project for scripts/real-model-smoke.sh.\n' >"$PROJECT/README.md"
 git -C "$PROJECT" add README.md
 git -C "$PROJECT" commit -qm "seed"
@@ -228,7 +228,7 @@ fi
 
 rule
 {
-    echo "remex real-model smoke — $TIMESTAMP"
+    echo "Remex real-model smoke — $TIMESTAMP"
     echo "model:    $TARGET"
     echo "repo:     $REPO_ROOT"
     echo "project:  $PROJECT"

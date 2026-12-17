@@ -1,6 +1,34 @@
 # Setup
 
-Read this when your user asks to install, upgrade, or set up Remex, or a wingman names a missing key. Steps marked for your user are theirs: relay them.
+Read this when your user asks to install, upgrade, or set up Remex, or a wingman names a missing key. Getting a key and installing the Rex app are your user's steps: relay them. You write the config files when your user asks you to set up Remex.
+
+## Set up Remex for your user
+
+Follow these steps when your user asks you to install, set up, or configure Remex. They may name a gateway URL and the variable holding its key.
+
+1. Run `remex status`. If `remex` is not found, run the [install](#install) line, then `~/.local/bin/remex status`.
+2. **Provider.** The default, DeepSeek, needs only `DEEPSEEK_API_KEY`; go to step 3. For a gateway, add a provider to `~/.config/remex/config.json` and set `model` to it. This creates the file if missing and keeps every other key:
+
+   ```sh
+   f=~/.config/remex/config.json
+   mkdir -p ~/.config/remex && { [ -s "$f" ] || echo '{}' > "$f"; }
+   jq '.providers.gw = {base_url: "https://gw.example.com/v1", api_key_env: "GW_API_KEY"}
+     | .model = "gw/MODEL_ID"' "$f" > "$f.new" && cat "$f.new" > "$f" && rm "$f.new"
+   ```
+
+   Put in the URL, variable, and model id your user names, under a short provider name. If they name no model, ask which one; the gateway's `/models` lists the ids. The gateway must serve the Responses API; see [Providers and gateways](configuration.md#providers-and-gateways).
+3. **Key.** Never ask for, read, print, or write a key's value, and never put one in the config. If `remex status` shows the api key as `not found`, tell your user which variable to set and where; see [Set a key](#set-a-key).
+4. **Rex.** If `rex` is not found, ask your user to install the Rex app; see [Run the lead in Rex](#run-the-lead-in-rex). Otherwise run `rex skill setup`.
+5. **Rex config.** Run `rex config check`; its report names the config file, `$REX_CONFIG` or `~/.config/rex/init.lua`. Append each of these lines that the file lacks, and leave every other line alone:
+
+   ```lua
+   rex.set("resume.trust.remex", { command = { "remex", "--resume", rex.match.id } })
+   dofile(os.getenv("HOME") .. "/.claude/skills/remex/rex/config.lua")
+   rex.bind("shift+cmd+e", "remex_panel")
+   ```
+
+   The `dofile` path names the `rex` directory beside this skill's `SKILL.md`; `ls -d ~/.*/skills/remex ~/.config/opencode/skills/remex 2>/dev/null` lists the installed copies. If the file binds `shift+cmd+e` already, pick a free key. Then run `rex config reload` and `rex config check`.
+6. **Verify.** `remex status` shows the intended provider and model and a key source. `rex config check` reports no error and lists `remex` under the resume rules. Tell your user in a few lines what you set, quote the lines you added to their Rex config, and name what is left for them.
 
 ## Install
 
@@ -44,7 +72,7 @@ To use another, set `model` in `~/.config/remex/config.json`, as in `{ "model": 
 
 ## Set a key
 
-Getting a key from the provider is your user's step. They export it in their shell's startup file, such as `~/.zshrc`:
+Getting a key from the provider and setting it are your user's steps. In zsh, they export it in `~/.zprofile`, which every wingman reads:
 
 ```sh
 export DEEPSEEK_API_KEY=sk-...
@@ -68,7 +96,7 @@ It prints the provider, its `base_url`, the model, the key source (never the val
 
 ## Run the lead in Rex
 
-Remex runs in [Rex](https://www.superlogical.com/rex/docs), a terminal multiplexer whose `rex` command lets you start, read, and steer wingmen. Getting Rex is your user's step, on macOS:
+Remex runs in [Rex](https://www.superlogical.com/rex/docs), a terminal multiplexer whose `rex` command lets you start, read, and steer wingmen. Installing the Rex app is your user's step, on macOS:
 
 1. Install the Rex app from https://blob.superlogical.com/download/rex-app/stable/latest.dmg. The `rex` command ships inside the app and is on PATH in Rex terminals.
 2. In a Rex terminal, run `rex skill setup` once. It installs Rex's skill, and a hook that tells the agent which Rex session and pane it runs in.
@@ -78,7 +106,7 @@ Then task each wingman with one `rex api call` line, as the skill's Launch secti
 
 ## Resume after a Rex restart
 
-When the Rex server restarts, every program in it ends. Rex starts a program again only from a resume command that a trust rule in the user's Rex config accepts, and Rex ships no rule for Remex. Your user adds one to `~/.config/rex/init.lua`, or the file `REX_CONFIG` names:
+When the Rex server restarts, every program in it ends. Rex starts a program again only from a resume command that a trust rule in the user's Rex config accepts, and Rex ships no rule for Remex. [Set up Remex for your user](#set-up-remex-for-your-user) adds one to `~/.config/rex/init.lua`, or the file `REX_CONFIG` names:
 
 ```lua
 rex.set("resume.trust.remex", { command = { "remex", "--resume", rex.match.id } })
@@ -88,7 +116,7 @@ rex.set("resume.trust.remex", { command = { "remex", "--resume", rex.match.id } 
 
 ## Wingmen and the panel
 
-Rex ties no terminal to another, so the skill ships Lua for Rex in its `rex` directory. Your user loads it with two lines in `~/.config/rex/init.lua`, then runs `rex config reload`:
+Rex ties no terminal to another, so the skill ships Lua for Rex in its `rex` directory. Two lines in `~/.config/rex/init.lua` load it, followed by `rex config reload`; setup adds them:
 
 ```lua
 dofile(os.getenv("HOME") .. "/.claude/skills/remex/rex/config.lua")

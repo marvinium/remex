@@ -10,6 +10,7 @@ const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".dockerignore"];
 const MARKDOWN_TEXT_FILE_NAMES: [&str; 1] = ["llms.txt"];
 const ROBOTS_FILE_NAME: &str = "robots.txt";
 const SHELL_WORD_BOUNDARY: &str = " \t\n;|&(";
+const YAML_SCALAR_START: &str = " \t\n[{,";
 const SHOWN_COMMENT_CHARS: usize = 100;
 const PNG_SUFFIX: &str = ".png";
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -24,6 +25,7 @@ enum Syntax {
     Css,
     Js,
     Lua,
+    Yaml,
     IgnoreFile,
     Robots,
     Shell,
@@ -48,6 +50,8 @@ impl Syntax {
             Some(Self::Js)
         } else if ends(&[".lua"]) {
             Some(Self::Lua)
+        } else if ends(&[".yml", ".yaml"]) {
+            Some(Self::Yaml)
         } else if IGNORE_FILE_NAMES.contains(&name) {
             Some(Self::IgnoreFile)
         } else if name == ROBOTS_FILE_NAME {
@@ -69,6 +73,7 @@ impl Syntax {
             Self::Css => css_comments(src),
             Self::Js => js_comments(src),
             Self::Lua => lua_comments(src),
+            Self::Yaml => yaml_comments(src),
             Self::IgnoreFile => ignore_file_comments(src),
             Self::Robots => robots_comments(src),
             Self::Shell => shell_comments(src),
@@ -324,6 +329,38 @@ fn toml_comments(src: &[char]) -> Vec<Span> {
         }
     }
     spans
+}
+
+fn yaml_comments(src: &[char]) -> Vec<Span> {
+    let n = src.len();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let c = src[i];
+        let at_scalar_start = i == 0 || YAML_SCALAR_START.contains(src[i - 1]);
+        if c == '"' && at_scalar_start {
+            i = skip_quoted(src, i + 1, '"');
+        } else if c == '\'' && at_scalar_start {
+            i = skip_single_quoted_yaml(src, i + 1);
+        } else if c == '#' && at_scalar_start {
+            let j = line_end(src, i);
+            spans.push((i, j));
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    spans
+}
+
+fn skip_single_quoted_yaml(src: &[char], mut i: usize) -> usize {
+    while let Some(k) = find(src, "'", i) {
+        if src.get(k + 1) != Some(&'\'') {
+            return k + 1;
+        }
+        i = k + 2;
+    }
+    src.len()
 }
 
 fn ignore_file_comments(src: &[char]) -> Vec<Span> {
@@ -618,6 +655,24 @@ fn the_toml_scanner_finds_comments_outside_strings() {
 }
 
 #[test]
+fn the_yaml_scanner_finds_comments_outside_quoted_scalars_and_words() {
+    assert_cases(
+        Syntax::Yaml,
+        &[
+            ("whole line comment is found", "a: 1\n# why\n  # how\n", &["# why", "# how"]),
+            ("trailing comment is found", "tags: ['v*'] # why\n", &["# why"]),
+            ("hash inside quoted scalars is code", "a: '# x'\nb: \"# y\"\n", &[]),
+            ("hash inside a word is code", "a: b#c\nu: https://x.example/#top\n", &[]),
+            ("doubled single quote stays inside the scalar", "a: 'it''s # x'\n", &[]),
+            ("escaped double quote stays inside the scalar", "a: \"\\\" # x\"\n", &[]),
+            ("apostrophe inside a word opens no scalar", "a: it's # why\n", &["# why"]),
+            ("comment inside a block scalar is found", "run: |\n  echo hi # why\n", &["# why"]),
+            ("expressions are code", "t: ${{ secrets.GITHUB_TOKEN }}\n", &[]),
+        ],
+    );
+}
+
+#[test]
 fn the_ignore_file_scanner_finds_only_whole_line_comments() {
     assert_cases(Syntax::IgnoreFile, &[("comment is found", "# why\ntarget/\nfoo#\n", &["# why"])]);
 }
@@ -715,6 +770,8 @@ fn each_file_type_routes_to_its_scanner_and_a_python_or_plain_text_file_to_none(
         ("theme/a.css", "", Some(Syntax::Css)),
         ("theme/a.js", "", Some(Syntax::Js)),
         ("skills/remex/rex/panel.lua", "", Some(Syntax::Lua)),
+        (".github/workflows/release.yml", "", Some(Syntax::Yaml)),
+        ("a.yaml", "", Some(Syntax::Yaml)),
         (".gitignore", "", Some(Syntax::IgnoreFile)),
         ("sub/.dockerignore", "", Some(Syntax::IgnoreFile)),
         ("scripts/gates.sh", "", Some(Syntax::Shell)),
@@ -736,6 +793,7 @@ fn fixtures_and_the_lockfile_are_exempt_and_everything_else_is_checked() {
         ("Cargo.lock", false),
         ("src/Cargo.lock", true),
         ("tests/no_comments.rs", true),
+        (".github/workflows/release.yml", true),
     ];
     for (path, expected) in cases {
         assert_eq!(in_scope(path), expected, "{path}");

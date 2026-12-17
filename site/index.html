@@ -35,84 +35,167 @@
       <section class="hero">
         <div class="wide">
           <h1>Coding wingmen for your coding agent.</h1>
-          <p class="hero-sub">Remex is a small terminal coding agent. Your lead agent plans and verifies; Remex wingmen each take one scoped task, several in parallel, and report back.</p>
-          <div class="get">
-            <div class="install">
-              <pre><code id="install-command">curl -fsSL @SITE_URL@/install.sh | sh</code></pre>
-              <button class="copy" type="button" data-copy="install-command" data-copied="Copied" hidden>Copy</button>
-            </div>
-          </div>
-          <div class="hero-then">
-            <p class="hero-next">Then ask your coding agent to use Remex wingmen. It knows how, and it can answer your questions too.</p>
-          </div>
+          <p class="hero-sub">Remex is a small terminal coding agent. Your lead agent plans and verifies while Remex wingmen take scoped tasks in parallel.</p>
         </div>
       </section>
 
       <section class="showcase" aria-label="Remex at work">
         <div class="wide">
-          <div class="term demo">
-            <div class="term-bar">
-              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="term-title">~/code/slugify</span>
+          <div class="rex demo">
+            <svg class="sprite" aria-hidden="true" focusable="false">
+              <symbol id="i-split-right" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M8 3v10"/></symbol>
+              <symbol id="i-split-down" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 8h11"/></symbol>
+              <symbol id="i-float" viewBox="0 0 16 16"><rect x="2.5" y="5.5" width="8.5" height="7.5" rx="1.5"/><path d="M5.5 5.5V4.5A1.5 1.5 0 0 1 7 3h5a1.5 1.5 0 0 1 1.5 1.5V9A1.5 1.5 0 0 1 12 10.5h-1"/></symbol>
+              <symbol id="i-zoom" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></symbol>
+              <symbol id="i-close" viewBox="0 0 16 16"><path d="m3.5 3.5 9 9m0-9-9 9"/></symbol>
+              <symbol id="i-agent" viewBox="0 0 16 16"><path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2M5.5 2l5 12M10.5 2l-5 12M2 5.5l12 5M2 10.5l12-5"/></symbol>
+              <symbol id="i-term" viewBox="0 0 16 16"><path d="m3 4.5 3.5 3.5L3 11.5M8.5 12H13"/></symbol>
+              <symbol id="i-tabs" viewBox="0 0 16 16"><rect x="3" y="5.5" width="10" height="8" rx="1.5"/><path d="M4.5 3.5h7"/></symbol>
+              <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+            </svg>
+            <div class="rex-bar">
+              <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+              <svg class="bar-icon" aria-hidden="true"><use href="#i-tabs"/></svg>
+              <span class="tabs" aria-hidden="true">
+                <span class="tab on"><svg class="app"><use href="#i-agent"/></svg>slugify</span>
+                <span class="tab"><svg class="app"><use href="#i-agent"/></svg>billing</span>
+                <span class="tab"><svg class="app"><use href="#i-term"/></svg>fish ~/code</span>
+              </span>
               <button class="replay" type="button" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.5-3.5"/><path d="M3 2.5V5h2.5"/></svg>Replay</button>
+              <svg class="bar-icon" aria-hidden="true"><use href="#i-plus"/></svg>
             </div>
-            <div class="panes" tabindex="0" role="region" aria-label="Scripted replay: a lead tasks three Remex wingmen">
+            <div class="panes" tabindex="0" role="region" aria-label="Scripted replay: a lead tasks three hidden Remex wingmen while the wingmen panel shows their states">
               <div class="pane lead">
-                <p class="pane-head">lead</p>
-                <p class="msg ask ln" data-at="0"><span class="from">you</span><span data-type>Fix slugify so separators collapse to one dash. Add tests and document it.</span></p>
-                <p class="msg ln" data-at="2300"><span class="from">lead</span>Three scoped tasks, so I am tasking three Remex wingmen at once.</p>
-                <ol class="tasks">
-                  <li class="ln" data-at="2800"><b>w1</b>Fix slugify in src/lib.rs.</li>
-                  <li class="ln" data-at="3000"><b>w2</b>Add tests in tests/slugify.rs.</li>
-                  <li class="ln" data-at="3200"><b>w3</b>Document slugify in README.md.</li>
-                </ol>
-                <p class="hood ln" data-at="3500"><span>under the hood</span><code>rex run --split=right --label w1 -c ~/slugify-w1 -- remex "Fix slugify in src/lib.rs. Edit no other file."</code></p>
+                <p class="pane-head"><svg class="glyph" aria-hidden="true"><use href="#i-agent"/></svg>slugify<span class="pane-tools" aria-hidden="true"><svg><use href="#i-split-right"/></svg><svg><use href="#i-split-down"/></svg><svg><use href="#i-float"/></svg><svg><use href="#i-zoom"/></svg><svg><use href="#i-close"/></svg></span></p>
+                <div class="screen">
+                  <p class="ask ln" data-at="0"><span data-type>Fix slugify so separators collapse to one dash. Add tests and document it.</span></p>
+                  <p class="say ln" data-at="2300">Three scoped tasks, so I am tasking three Remex wingmen, each in its own worktree and hidden terminal.</p>
+                  <ol class="tasks">
+                    <li class="ln" data-at="2800"><b>w1</b>Fix slugify in src/lib.rs.</li>
+                    <li class="ln" data-at="3000"><b>w2</b>Add tests in tests/slugify.rs.</li>
+                    <li class="ln" data-at="3200"><b>w3</b>Document slugify in README.md.</li>
+                  </ol>
+                  <p class="note ln" data-at="3500">* Started w1, w2 and w3, each running Remex in its own worktree</p>
+                  <p class="note ln" data-at="3900">* Waiting for 3 wingmen</p>
+                  <p class="note ln" data-at="6700">* Read w3's report</p>
+                  <p class="say ln" data-at="6900">w3 is done: README.md documents slugify with two examples.</p>
+                  <p class="run ln" data-at="9300"><code>$ cargo test</code></p>
+                  <p class="say ln" data-at="9600">w2 and w1 are done too. I combined their changes and reran cargo test: everything passes.</p>
+                </div>
               </div>
-              <div class="pane wing" data-wing="w1">
-                <p class="pane-head"><span class="dot" aria-hidden="true"></span>w1 · remex</p>
-<pre class="out"><span class="ln d" data-at="3900">read src/lib.rs</span>
-<span class="ln d" data-at="5300">edit src/lib.rs</span>
-<span class="ln d" data-at="6600">shell cargo test</span>
-<span class="ln say" data-at="8700">Runs of separators collapse to one dash and the ends are trimmed. cargo test passes.</span>
-<span class="ln ok" data-at="9100">OUTCOME done</span></pre>
-              </div>
-              <div class="pane wing" data-wing="w2">
-                <p class="pane-head"><span class="dot" aria-hidden="true"></span>w2 · remex</p>
-<pre class="out"><span class="ln d" data-at="4100">read src/lib.rs</span>
-<span class="ln d" data-at="5700">edit tests/slugify.rs</span>
-<span class="ln d" data-at="7000">shell cargo test</span>
-<span class="ln say" data-at="7800">Added five cases, one for an empty title. The two separator cases wait on the fix.</span>
-<span class="ln ok" data-at="8100">OUTCOME done</span></pre>
-              </div>
-              <div class="pane wing" data-wing="w3">
-                <p class="pane-head"><span class="dot" aria-hidden="true"></span>w3 · remex</p>
-<pre class="out"><span class="ln d" data-at="4000">read src/lib.rs</span>
-<span class="ln d" data-at="5000">edit README.md</span>
-<span class="ln say" data-at="6100">Documented slugify in README.md with two examples.</span>
-<span class="ln ok" data-at="6400">OUTCOME done</span></pre>
-              </div>
-              <div class="pane lead lead-end">
-                <p class="pane-head end-head">lead</p>
-                <p class="msg ln" data-at="9900"><span class="from">lead</span>All three are done. I combined their changes and reran cargo test: everything passes.</p>
+              <div class="pane panel">
+                <p class="pane-head"><svg class="glyph" aria-hidden="true"><use href="#i-term"/></svg>remex-panel<span class="pane-tools" aria-hidden="true"><svg><use href="#i-split-right"/></svg><svg><use href="#i-split-down"/></svg><svg><use href="#i-float"/></svg><svg><use href="#i-zoom"/></svg><svg><use href="#i-close"/></svg></span></p>
+                <div class="screen frames">
+<pre class="frame" data-at="0">Remex wingmen  0 leads  0 wingmen
+
+No wingmen.</pre>
+<pre class="frame" data-at="2800">Remex wingmen  1 lead  1 wingman
+
+slugify  3f9a2c  calm-ridge
+  1 wingman  1 working
+  w1  working       0s</pre>
+<pre class="frame" data-at="3000">Remex wingmen  1 lead  2 wingmen
+
+slugify  3f9a2c  calm-ridge
+  2 wingmen  2 working
+  w1  working       3s
+  w2  working       0s</pre>
+<pre class="frame" data-at="3200">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  3 working
+  w1  working       6s
+  w2  working       3s
+  w3  working       0s</pre>
+<pre class="frame" data-at="4200">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  3 working
+  w1  working      21s
+  w2  working      18s
+  w3  working      15s</pre>
+<pre class="frame" data-at="5200">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  3 working
+  w1  working      36s
+  w2  working      33s
+  w3  working      30s</pre>
+<pre class="frame" data-at="6400">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  2 working  1 done
+  w1  working      54s
+  w2  working      51s
+  w3  done          0s</pre>
+<pre class="frame" data-at="7200">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  2 working  1 done
+  w1  working    1m06s
+  w2  working    1m03s
+  w3  done         12s</pre>
+<pre class="frame" data-at="8100">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  1 working  2 done
+  w1  working    1m19s
+  w2  done          0s
+  w3  done         25s</pre>
+<pre class="frame" data-at="9100">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  3 done
+  w1  done          0s
+  w2  done         15s
+  w3  done         40s</pre>
+<pre class="frame" data-at="10200">Remex wingmen  1 lead  3 wingmen
+
+slugify  3f9a2c  calm-ridge
+  3 wingmen  3 done
+  w1  done         17s
+  w2  done         32s
+  w3  done         57s</pre>
+                </div>
               </div>
             </div>
           </div>
-          <div class="shot-foot">
-            <p class="shot-cap">A scripted illustration of one ask split across three wingmen. The tool and <code>OUTCOME</code> lines follow Remex's real output format.</p>
-            <a class="cta" href="https://github.com/marvinium/remex/blob/main/skills/remex/SKILL.md">The lead's skill <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></a>
-          </div>
-          <p class="leads">Your lead can be Claude Code, Codex, Gemini CLI, or any agent that runs shell commands. If it loads no skills, tell it to read <a href="@SITE_URL@/skill.md">remex.run/skill.md</a>.</p>
+          <p class="shot-cap">A scripted replay, sped up.</p>
         </div>
       </section>
     </div>
+
+    <section class="section" aria-labelledby="start-title">
+      <div class="wide">
+        <div class="section-head">
+          <h2 id="start-title">Get started</h2>
+        </div>
+        <div class="start-grid">
+        <ol class="steps">
+          <li><p>Install <a href="https://www.superlogical.com/rex">Rex</a>, the terminal Remex runs in, on an Apple Silicon Mac.</p></li>
+          <li>
+            <p>Install Remex:</p>
+            <div class="install">
+              <pre><code id="install-command">curl -fsSL @SITE_URL@/install.sh | sh</code></pre>
+              <button class="copy" type="button" data-copy="install-command" data-copied="Copied" hidden>Copy</button>
+            </div>
+          </li>
+          <li>
+            <p>In Rex, tell your coding agent: <q>Set up Remex.</q> Then ask it to use Remex wingmen.</p>
+          </li>
+        </ol>
+        <p class="start-note">Any agent that runs shell commands works, such as Claude Code, Codex, or Gemini CLI. If yours loads no skills, point it at <a href="@SITE_URL@/skill.md">remex.run/skill.md</a>.</p>
+        </div>
+      </div>
+    </section>
 
     <section class="section bench-section" aria-labelledby="bench-title">
       <div class="wide">
         <div class="section-head">
           <h2 id="bench-title">Ten wingmen use about half the memory of one Claude Code.</h2>
-          <p>Each Remex is a 3.3 MB binary that starts in 2.9 ms. Lower is better.</p>
+          <p>Each Remex is a 3.3 MB binary that starts in 2.9 ms.</p>
         </div>
-        <figure class="metric linear">
+        <figure class="metric">
           <figcaption>Peak memory <span>MB, all processes</span></figcaption>
           <ol class="bars">
             <li class="me ten" style="--w: 49.6%"><span class="who">10 Remex wingmen</span><span class="bar"><span class="fill"></span><span class="val">124 MB</span></span></li>
@@ -120,31 +203,7 @@
             <li class="me" style="--w: 5.2%"><span class="who">1 Remex wingman</span><span class="bar"><span class="fill"></span><span class="val">13 MB</span></span></li>
           </ol>
         </figure>
-        <div class="bench">
-          <figure class="metric">
-            <figcaption>Startup <span>ms, median</span></figcaption>
-            <ol class="bars">
-              <li class="me" style="--w: 15.5%"><span class="who">Remex</span><span class="bar"><span class="fill"></span><span class="val">2.9 ms</span></span></li>
-              <li style="--w: 11.2%"><span class="who">fx</span><span class="bar"><span class="fill"></span><span class="val">2.2 ms</span></span></li>
-              <li style="--w: 28.6%"><span class="who">Codex</span><span class="bar"><span class="fill"></span><span class="val">7.2 ms</span></span></li>
-              <li style="--w: 31.6%"><span class="who">Claude Code</span><span class="bar"><span class="fill"></span><span class="val">8.9 ms</span></span></li>
-              <li style="--w: 73.5%"><span class="who">pi</span><span class="bar"><span class="fill"></span><span class="val">160 ms</span></span></li>
-            </ol>
-            <div class="axis" aria-hidden="true"><span>1</span><span>10</span><span>100</span><span>1000</span></div>
-          </figure>
-          <figure class="metric">
-            <figcaption>Size <span>MB on disk</span></figcaption>
-            <ol class="bars">
-              <li class="me" style="--w: 17.4%"><span class="who">Remex</span><span class="bar"><span class="fill"></span><span class="val">3.3 MB</span></span></li>
-              <li style="--w: 34.8%"><span class="who">fx</span><span class="bar"><span class="fill"></span><span class="val">11 MB</span></span></li>
-              <li style="--w: 81.1%"><span class="who">Codex</span><span class="bar"><span class="fill"></span><span class="val">271 MB</span></span></li>
-              <li style="--w: 83.7%"><span class="who">Claude Code</span><span class="bar"><span class="fill"></span><span class="val">324 MB</span></span></li>
-              <li style="--w: 75.9%"><span class="who">pi <small>+ Node</small></span><span class="bar"><span class="fill"></span><span class="val">189 MB</span></span></li>
-            </ol>
-            <div class="axis" aria-hidden="true"><span>1</span><span>10</span><span>100</span><span>1000</span></div>
-          </figure>
-        </div>
-        <p class="bench-note">Measured on one Apple M5 Mac. Memory is the peak while answering one prompt; startup is the median of <code>--version</code>; pi's size includes Node.</p>
+        <p class="bench-note">Measured on an Apple M5 Mac.</p>
       </div>
     </section>
 
@@ -154,33 +213,8 @@
           <h2 id="trust-title">Before you run it</h2>
         </div>
         <ul class="trust">
-          <li><strong>No permission layer.</strong> <span>Remex runs as you and never asks before it acts. For untrusted work, isolate it in a sandbox or VM, such as the <a href="https://github.com/marvinium/remex/blob/main/skills/remex/references/security.md#openshell-sandbox">OpenShell sandbox</a>.</span></li>
-          <li><strong>Your provider, no telemetry.</strong> <span>Conversations go only to the model provider you configure: DeepSeek by default, OpenAI, or your own gateway.</span></li>
-          <li><strong>Secrets stay out.</strong> <span>Keys and tokens in tool output are redacted before the model sees it, and file tools refuse credential files such as <code>.env</code>.</span></li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="close" aria-labelledby="small-title">
-      <svg class="formation formation-far" viewBox="0 0 640 420" aria-hidden="true" focusable="false">
-        <g transform="translate(548 178) rotate(-14)">
-          <path class="trail" d="M0 0L-250-200M0 0L-250 200"/>
-          <g class="wingman"><use href="#bird" x="-228" y="-195" width="34" height="52"/></g>
-          <g class="wingman"><use href="#bird" x="-228" y="143" width="34" height="52"/></g>
-          <g class="wingman"><use href="#bird" x="-156" y="-138" width="38" height="58"/></g>
-          <g class="wingman"><use href="#bird" x="-156" y="80" width="38" height="58"/></g>
-          <g class="wingman"><use href="#bird" x="-87" y="-85" width="42" height="64"/></g>
-          <g class="wingman"><use href="#bird" x="-87" y="21" width="42" height="64"/></g>
-          <g class="lead"><use href="#bird" x="-30" y="-44" width="58" height="88"/></g>
-        </g>
-      </svg>
-      <div class="wide">
-        <h2 id="small-title">Small by design</h2>
-        <ul class="facts">
-          <li><a href="https://github.com/marvinium/remex/blob/main/skills/remex/references/configuration.md#all-keys">3 config keys</a></li>
-          <li><a href="https://github.com/marvinium/remex/blob/main/skills/remex/references/configuration.md#built-in-tools">7 tools, 8 with MCP</a></li>
-          <li>No commands</li>
-          <li>Extend it with <a href="https://github.com/marvinium/remex/blob/main/skills/remex/references/configuration.md#agentsmd-and-skills">skills</a> and <a href="https://github.com/marvinium/remex/blob/main/skills/remex/references/configuration.md#mcp">MCP</a></li>
+          <li><strong>No permission layer.</strong> <span>Remex acts as you, without asking, and only redacts the secrets it spots. Run untrusted work in a sandbox such as <a href="https://github.com/marvinium/remex/blob/main/skills/remex/references/security.md#openshell-sandbox">OpenShell</a>.</span></li>
+          <li><strong>Your provider, no telemetry.</strong> <span>Conversations go only to the provider you configure.</span></li>
         </ul>
       </div>
     </section>

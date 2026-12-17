@@ -2,10 +2,11 @@
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-bash scripts/site.sh
+site="${CARGO_TARGET_DIR:-target}/site"
+bash scripts/site.sh "$site"
 remote="$(git remote get-url origin)"
 revision="$(git rev-parse --short HEAD)"
-cd target/site
+cd "$site"
 rm -rf .git
 git init -q -b gh-pages
 git add -A

@@ -24,7 +24,6 @@ release_target() {
   [ "$os" = Darwin ] || fail "prebuilt Remex runs on macOS only, not $os; build it with: $SOURCE_INSTALL"
   case "$arch" in
     arm64) printf '%s' aarch64-apple-darwin ;;
-    x86_64) printf '%s' x86_64-apple-darwin ;;
     *) fail "no prebuilt Remex for $arch; build it with: $SOURCE_INSTALL" ;;
   esac
 }
@@ -84,8 +83,9 @@ if [ -z "$skill_dirs" ]; then
   skill_dirs="~/$CROSS_AGENT_HOME/skills"
 fi
 
-say "Installed $("$BIN_DIR/remex" --version 2>/dev/null || echo remex) at ~/.local/bin/remex"
-say "Installed the remex skill in $skill_dirs"
+version=$("$BIN_DIR/remex" --version 2>/dev/null | cut -d' ' -f2) || version=
+say "Installed Remex${version:+ $version} at ~/.local/bin/remex"
+say "Installed the Remex skill in $skill_dirs"
 set_up_rex
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
@@ -96,8 +96,6 @@ case ":$PATH:" in
     ;;
 esac
 say "Next:"
-say "  1. Set your model provider's API key, such as DEEPSEEK_API_KEY (the default) or OPENAI_API_KEY:"
-say "     fish: set -Ux NAME key"
-say "     zsh:  add export NAME=key to ~/.zshrc"
-say "  2. Ask your coding agent to use Remex wingmen."
-say "     If your agent loads no skills, tell it to read $SKILL_URL."
+say "  1. Ask your coding agent to set up Remex. It configures Remex and Rex, and names the API key to set."
+say "  2. Ask it to use Remex wingmen."
+say "  If your agent loads no skills, tell it to read $SKILL_URL."

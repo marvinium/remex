@@ -122,7 +122,7 @@ write_provider_profile() {
   cat >"$DIR/provider.yaml" <<EOF
 id: $profile_id
 display_name: Remex model API
-description: Model API that remex calls
+description: Model API that Remex calls
 category: inference
 inference_capable: true
 credentials:

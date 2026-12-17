@@ -1,6 +1,6 @@
 # Configuration
 
-Read this when your user asks to change the provider, model, MCP servers, or project instructions, or a setting has no effect. Your user edits the config file by hand; Remex only reads it.
+Read this when your user asks to change the provider, model, MCP servers, or project instructions, or a setting has no effect. Remex only reads the config file; your user edits it, or you do when they ask.
 
 ## Location and precedence
 

@@ -29,7 +29,7 @@ Traps you hit without reading the code:
 
 ## Configuration
 
-Strict JSON, user config only: a project's `.remex/config.json` or `.mcp.json` is ignored. Remex never writes it; the user edits it by hand. Reading config executes nothing.
+Strict JSON, user config only: a project's `.remex/config.json` or `.mcp.json` is ignored. Remex never writes it; the user, or their lead on request, edits it. Reading config executes nothing.
 
 ## Conventions
 
@@ -41,7 +41,7 @@ Strict JSON, user config only: a project's `.remex/config.json` or `.mcp.json` i
 
 **Code**: new logic needs unit tests; prefer table-driven tests for pure functions.
 
-**Commits**: `bash scripts/gates.sh` must pass (use `--quick` while iterating). There is no CI; this script is the authority. Never commit automatically. A commit names no AI as an author: no `Co-Authored-By` trailer for a model or agent.
+**Commits**: `bash scripts/gates.sh` must pass (use `--quick` while iterating). CI only releases, on a pushed version tag; this script stays the authority for commits. Never commit automatically. A commit names no AI as an author: no `Co-Authored-By` trailer for a model or agent.
 
 **Subagents**: `opus`, depth 1 (say "do not spawn subagents" in the prompt), at most 5 at once, disjoint file sets. No destructive git, no `cargo fmt`. They run only `gates.sh --quick` and filtered tests; the main session runs the full suite.
 
@@ -81,4 +81,5 @@ bash scripts/gates.sh              # full suite; --quick while iterating
 cargo run                          # the console; export DEEPSEEK_API_KEY first
 bash scripts/site.sh               # website into target/site
 bash scripts/publish-site.sh       # build, then force-push target/site to gh-pages
+git tag vX.Y.Z; git push origin main vX.Y.Z   # release; X.Y.Z is the Cargo.toml version
 ```

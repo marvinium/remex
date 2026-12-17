@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use remex::agent::upgrade::Install as UpgradeInstall;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-const RELEASE_TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+const RELEASE_TARGET: &str = "aarch64-apple-darwin";
 const SOURCE_INSTALL: &str = "cargo install --git https://github.com/marvinium/remex";
 const REX_DMG: &str = "https://blob.superlogical.com/download/rex-app/stable/latest.dmg";
 const REX_SETUP_CALL: &str = "rex skill setup";
@@ -14,7 +14,11 @@ const SYSTEM_PATH: &str = "/usr/bin:/bin";
 const AGENT_HOMES: [&str; 6] =
     [".claude", ".codex", ".gemini", ".copilot", ".config/opencode", ".agents"];
 const CROSS_AGENT_HOME: &str = ".agents";
-const SKILLS_LINE: &str = "Installed the remex skill in ";
+const SKILLS_LINE: &str = "Installed the Remex skill in ";
+const LATEST_URL: &str = "https://github.com/marvinium/remex/releases/latest/download";
+const STUB_REMOTE: &str = "https://example.invalid/remex.git";
+const RELEASE_USAGE: &str = "usage: scripts/release.sh [--publish vX.Y.Z]";
+const WORKFLOW: &str = ".github/workflows/release.yml";
 
 fn write_script(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -27,35 +31,80 @@ fn tmp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn release_stubs(installed_targets: &str) -> tempfile::TempDir {
+fn release_stubs() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let rustup = format!("printf '%s\\n' {installed_targets}");
     let cargo = r#"echo "cargo $*" >> "$CARGO_TARGET_DIR/calls.log"
 while [ "$#" -gt 0 ]; do [ "$1" = --target ] && target=$2; shift; done
 mkdir -p "$CARGO_TARGET_DIR/$target/release"
 printf '#!/bin/sh\necho remex-stub %s\n' "$target" > "$CARGO_TARGET_DIR/$target/release/remex"
 chmod 755 "$CARGO_TARGET_DIR/$target/release/remex""#;
-    write_script(&dir.path().join("rustup"), &rustup);
     write_script(&dir.path().join("cargo"), cargo);
+    write_script(&dir.path().join("gh"), r#"echo "gh $*" >> "$CARGO_TARGET_DIR/calls.log""#);
+    let curl = r#"echo "curl $*" >> "$CARGO_TARGET_DIR/calls.log"
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) out=$2; shift ;; https://*) url=$1 ;; esac
+  shift
+done
+name=${url##*/}
+cp "$CARGO_TARGET_DIR/dist/$name" "$out"
+[ "$name" != "${FAKE_STALE:-}" ] || echo stale > "$out""#;
+    write_script(&dir.path().join("curl"), curl);
+    let git = format!(
+        r#"echo "git $*" >> "$CARGO_TARGET_DIR/calls.log"
+case "$1" in remote) echo {STUB_REMOTE} ;; rev-parse) echo abc1234 ;; esac"#
+    );
+    write_script(&dir.path().join("git"), &git);
     dir
 }
 
-fn run_release(stubs: &Path, target_dir: &Path) -> Output {
-    Command::new("/bin/bash")
+fn release_command(stubs: &Path, target_dir: &Path) -> Command {
+    let mut command = Command::new("/bin/bash");
+    command
         .arg(Path::new(ROOT).join("scripts/release.sh"))
         .env_clear()
         .env("HOME", target_dir)
         .env("PATH", format!("{}:{SYSTEM_PATH}", stubs.display()))
-        .env("CARGO_TARGET_DIR", target_dir)
-        .output()
-        .expect("run the release script")
+        .env("CARGO_TARGET_DIR", target_dir);
+    command
+}
+
+fn run_release(stubs: &Path, target_dir: &Path) -> Output {
+    release_command(stubs, target_dir).output().expect("run the release script")
+}
+
+fn cargo_tag() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
+fn release_calls(target_dir: &Path) -> Vec<String> {
+    let log = std::fs::read_to_string(target_dir.join("calls.log")).unwrap_or_default();
+    log.lines().map(String::from).collect()
+}
+
+fn publish(args: &[&str], stale: Option<&str>) -> (tempfile::TempDir, Output) {
+    let stubs = release_stubs();
+    let target_dir = tempfile::tempdir().unwrap();
+    let mut command = release_command(stubs.path(), target_dir.path());
+    command.args(args);
+    if let Some(stale) = stale {
+        command.env("FAKE_STALE", stale);
+    }
+    let output = command.output().expect("run the release script");
+    (target_dir, output)
+}
+
+fn position(calls: &[String], prefix: &str) -> usize {
+    calls
+        .iter()
+        .position(|c| c.starts_with(prefix))
+        .unwrap_or_else(|| panic!("{prefix}: {calls:?}"))
 }
 
 fn release() -> &'static (PathBuf, String) {
     static RELEASE: OnceLock<(PathBuf, String)> = OnceLock::new();
     RELEASE.get_or_init(|| {
         let target_dir = tmp_dir("installer-release");
-        let stubs = release_stubs(&RELEASE_TARGETS.join(" "));
+        let stubs = release_stubs();
         let output = run_release(stubs.path(), &target_dir);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         (target_dir.join("dist"), String::from_utf8_lossy(&output.stdout).into_owned())
@@ -167,43 +216,130 @@ fn repo_skill() -> String {
 }
 
 #[test]
-fn the_release_script_prints_an_upload_of_every_archive_and_checksum_for_the_cargo_version() {
+fn a_build_writes_the_archive_and_its_checksum_and_names_the_tag_push_that_releases_it() {
     let (dist, stdout) = release();
-    let command = stdout.lines().find(|l| l.starts_with("gh release create")).expect(stdout);
+    let tag = cargo_tag();
+    assert!(stdout.contains(&format!("git tag {tag}; git push origin main {tag}\n")), "{stdout}");
+    let calls = release_calls(dist.parent().unwrap());
+    assert!(calls.iter().all(|c| c.starts_with("cargo ")), "a build publishes nothing: {calls:?}");
+    let archive = format!("remex-{RELEASE_TARGET}.tar.gz");
+    let checksum = std::fs::read_to_string(dist.join(format!("{archive}.sha256"))).unwrap();
+    let (hash, name) = checksum.trim_end().split_once("  ").expect(&checksum);
+    assert_eq!(name, archive, "the checksum names the bare archive file");
+    assert!(hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()), "{checksum}");
+}
+
+#[test]
+fn a_release_invocation_other_than_none_or_publish_with_one_tag_fails_and_builds_nothing() {
+    let cases: [&[&str]; 4] = [&["--publish"], &["--publish", "v1", "v2"], &["--build"], &["v1"]];
+    for args in cases {
+        let (target_dir, output) = publish(args, None);
+        assert!(!output.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(RELEASE_USAGE), "{args:?}: {stderr}");
+        assert_eq!(release_calls(target_dir.path()), Vec::<String>::new(), "{args:?}");
+        assert!(!target_dir.path().join("dist").exists(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_tag_that_differs_from_the_cargo_version_fails_naming_both_and_builds_nothing() {
     let version = env!("CARGO_PKG_VERSION");
-    assert!(command.contains(&format!("gh release create v{version} ")), "{command}");
-    for target in RELEASE_TARGETS {
-        let archive = format!("remex-{target}.tar.gz");
-        assert!(command.contains(&format!("/dist/{archive} ")), "{command}");
-        assert!(command.contains(&format!("/dist/{archive}.sha256")), "{command}");
-        let checksum = std::fs::read_to_string(dist.join(format!("{archive}.sha256"))).unwrap();
-        let (hash, name) = checksum.trim_end().split_once("  ").expect(&checksum);
-        assert_eq!(name, archive, "the checksum names the bare archive file");
-        assert!(hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()), "{checksum}");
+    for tag in ["v0.0.0", version, &format!("{}.1", cargo_tag()), ""] {
+        let (target_dir, output) = publish(&["--publish", tag], None);
+        assert!(!output.status.success(), "{tag}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&format!("tag '{tag}' is not {}", cargo_tag())), "{tag}: {stderr}");
+        assert_eq!(release_calls(target_dir.path()), Vec::<String>::new(), "{tag}");
+        assert!(!target_dir.path().join("dist").exists(), "{tag}");
     }
 }
 
 #[test]
-fn the_release_script_names_the_rustup_command_for_a_missing_target_and_builds_nothing() {
-    let target_dir = tempfile::tempdir().unwrap();
-    let stubs = release_stubs(RELEASE_TARGETS[0]);
-    let output = run_release(stubs.path(), target_dir.path());
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(&format!("rustup target add {}", RELEASE_TARGETS[1])), "{stderr}");
-    assert!(!target_dir.path().join("calls.log").exists(), "cargo ran despite a missing target");
+fn publish_creates_the_release_then_verifies_the_latest_download_then_publishes_the_site() {
+    let tag = cargo_tag();
+    let (target_dir, output) = publish(&["--publish", &tag], None);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let calls = release_calls(target_dir.path());
+    let dist = target_dir.path().join("dist");
+    let archive = dist.join(format!("remex-{RELEASE_TARGET}.tar.gz"));
+    let create = format!(
+        "gh release create {tag} --repo marvinium/remex --verify-tag --title {tag} --generate-notes --latest {} {}.sha256",
+        archive.display(),
+        archive.display()
+    );
+    let download = "curl -fsSL --retry 5 --retry-all-errors ";
+    let order = [
+        "cargo build ".to_string(),
+        create,
+        format!("{download}{LATEST_URL}/remex-{RELEASE_TARGET}.tar.gz "),
+        format!("{download}{LATEST_URL}/remex-{RELEASE_TARGET}.tar.gz.sha256 "),
+        format!("git push -f {STUB_REMOTE} gh-pages"),
+    ];
+    let positions: Vec<usize> = order.iter().map(|prefix| position(&calls, prefix)).collect();
+    assert!(positions.is_sorted(), "{positions:?}: {calls:?}");
+    assert!(target_dir.path().join("site/index.html").exists(), "the site was not built");
+    assert!(!dist.join("latest").exists(), "the verification downloads were left behind");
 }
 
 #[test]
-fn each_mac_architecture_gets_the_binary_built_for_it() {
-    for (arch, target) in [("arm64", RELEASE_TARGETS[0]), ("x86_64", RELEASE_TARGETS[1])] {
-        let install = Install { arch, ..Install::new() };
-        let stdout = install.succeed();
-        let binary = install.path(".local/bin/remex");
-        let ran = Command::new(&binary).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), format!("remex-stub {target}"));
-        assert!(stdout.contains(&format!("Installed remex-stub {target}")), "{stdout}");
+fn a_latest_download_that_differs_from_the_local_build_fails_and_publishes_no_site() {
+    let archive = format!("remex-{RELEASE_TARGET}.tar.gz");
+    for stale in [archive.clone(), format!("{archive}.sha256")] {
+        let (target_dir, output) = publish(&["--publish", &cargo_tag()], Some(&stale));
+        assert!(!output.status.success(), "{stale}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("does not match"), "{stale}: {stderr}");
+        let calls = release_calls(target_dir.path());
+        assert!(calls.iter().any(|c| c.starts_with("gh release create")), "{stale}: {calls:?}");
+        assert!(calls.iter().all(|c| !c.starts_with("git ")), "{stale}: {calls:?}");
+        assert!(!target_dir.path().join("site").exists(), "{stale}");
     }
+}
+
+fn top_level_section(yaml: &str, key: &str) -> String {
+    let header = format!("{key}:");
+    let body: Vec<&str> = yaml
+        .lines()
+        .skip_while(|line| *line != header)
+        .skip(1)
+        .take_while(|line| line.is_empty() || line.starts_with(' '))
+        .filter(|line| !line.is_empty())
+        .collect();
+    body.join("\n")
+}
+
+#[test]
+fn the_release_workflow_runs_only_on_version_tags_with_write_access_and_no_actions() {
+    let workflow = std::fs::read_to_string(Path::new(ROOT).join(WORKFLOW)).unwrap();
+    assert_eq!(top_level_section(&workflow, "on"), "  push:\n    tags: ['v*']");
+    assert_eq!(top_level_section(&workflow, "permissions"), "  contents: write");
+    assert!(!workflow.contains("uses:"), "{WORKFLOW} runs no actions");
+    assert!(workflow.contains("    runs-on: macos-15\n"), "{WORKFLOW} builds on Apple Silicon");
+    let release = r#"run: bash scripts/release.sh --publish "$GITHUB_REF_NAME""#;
+    assert!(workflow.lines().any(|line| line.trim() == release), "{WORKFLOW} must {release}");
+}
+
+#[test]
+fn the_release_workflow_builds_before_any_step_holds_the_token() {
+    let workflow = std::fs::read_to_string(Path::new(ROOT).join(WORKFLOW)).unwrap();
+    let build = workflow.find("run: cargo build --release --locked").expect("a build step");
+    let token = workflow.find("GH_TOKEN").expect("a step with the token");
+    assert!(build < token, "{WORKFLOW} must build before any step holds GH_TOKEN");
+    assert!(!workflow[..token].contains("secrets."), "no secret reaches the build");
+}
+
+#[test]
+fn an_apple_silicon_mac_gets_the_binary_built_for_it() {
+    let install = Install::new();
+    let stdout = install.succeed();
+    let binary = install.path(".local/bin/remex");
+    let ran = Command::new(&binary).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), format!("remex-stub {RELEASE_TARGET}"));
+    assert!(
+        stdout.contains(&format!("Installed Remex {RELEASE_TARGET} at ~/.local/bin/remex\n")),
+        "{stdout}"
+    );
 }
 
 fn installed_skill_roots(install: &Install) -> Vec<String> {
@@ -270,7 +406,7 @@ fn a_checksum_mismatch_fails_and_installs_nothing() {
         let entry = entry.unwrap();
         std::fs::copy(entry.path(), tampered.path().join(entry.file_name())).unwrap();
     }
-    let checksum = tampered.path().join(format!("remex-{}.tar.gz.sha256", RELEASE_TARGETS[0]));
+    let checksum = tampered.path().join(format!("remex-{RELEASE_TARGET}.tar.gz.sha256"));
     let original = std::fs::read_to_string(&checksum).unwrap();
     let flipped = if original.starts_with('0') { "1" } else { "0" };
     std::fs::write(&checksum, format!("{flipped}{}", &original[1..])).unwrap();
@@ -333,7 +469,7 @@ fn the_installer_downloads_only_the_release_archive_and_its_checksum() {
 
 #[test]
 fn a_platform_without_a_build_fails_naming_the_source_install_and_installs_nothing() {
-    for (os, arch) in [("Linux", "x86_64"), ("Darwin", "i386")] {
+    for (os, arch) in [("Linux", "x86_64"), ("Darwin", "x86_64")] {
         let install = Install { os, arch, ..Install::new() };
         let output = install.run();
         assert!(!output.status.success(), "{os} {arch}");

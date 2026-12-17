@@ -8,7 +8,7 @@ Remex is a small terminal coding agent written in Rust. Your lead agent plans an
 curl -fsSL https://remex.run/install.sh | sh
 ```
 
-Then ask your coding agent to use Remex wingmen. It knows how, and it can answer your questions too.
+Then ask your coding agent to set up Remex and use Remex wingmen. It knows how, and it can answer your questions too.
 
 Your lead can be Claude Code, Codex, Gemini CLI, or any agent that runs shell commands. If it loads no skills, tell it to read <https://remex.run/skill.md>.
 

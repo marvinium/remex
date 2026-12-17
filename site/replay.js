@@ -14,8 +14,11 @@ function scene(root) {
     if (typed) typed.replaceChildren(shown, rest);
     return { line, at: Number(line.dataset.at) + LEAD_IN_MS, typed, text, shown, rest };
   });
-  const end = Math.max(...lines.map(({ at, text }) => at + text.length * CHAR_MS));
+  const frames = [...root.querySelectorAll(".frame")].map((frame) => ({ frame, at: Number(frame.dataset.at) + LEAD_IN_MS }));
+  const end = Math.max(...lines.map(({ at, text }) => at + text.length * CHAR_MS), ...frames.map(({ at }) => at));
   const draw = (now) => {
+    const current = frames.filter(({ at }) => at <= now).pop() ?? frames[0];
+    for (const { frame } of frames) frame.classList.toggle("now", frame === current?.frame);
     for (const { line, at, typed, text, shown, rest } of lines) {
       line.classList.toggle("hide", now < at);
       if (!typed) continue;
@@ -62,6 +65,7 @@ function start() {
   const panes = demo.querySelector(".panes");
   const replay = demo.querySelector(".replay");
   const control = player(scene(panes));
+  panes.classList.add("live");
   panes.addEventListener("mouseenter", control.pause);
   panes.addEventListener("mouseleave", () => { if (!panes.contains(document.activeElement)) control.resume(); });
   panes.addEventListener("focusin", control.pause);

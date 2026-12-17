@@ -43,7 +43,6 @@ pub(crate) fn version_from_location(location: &str) -> Option<Version> {
 pub fn release_target(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("macos", "aarch64") => Some("aarch64-apple-darwin"),
-        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
         _ => None,
     }
 }
@@ -148,10 +147,10 @@ mod tests {
     }
 
     #[test]
-    fn only_macos_on_arm_or_intel_has_a_prebuilt_release() {
+    fn only_macos_on_apple_silicon_has_a_prebuilt_release() {
         let cases = [
             ("macos", "aarch64", Some("aarch64-apple-darwin")),
-            ("macos", "x86_64", Some("x86_64-apple-darwin")),
+            ("macos", "x86_64", None),
             ("macos", "arm", None),
             ("linux", "x86_64", None),
             ("linux", "aarch64", None),
@@ -186,7 +185,7 @@ mod tests {
         let hex = "00ff".repeat(16);
         let digest: [u8; 32] = std::array::from_fn(|i| if i % 2 == 0 { 0x00 } else { 0xff });
         let upper = hex.to_uppercase();
-        let archive = "remex-x86_64-apple-darwin.tar.gz";
+        let archive = "remex-aarch64-apple-darwin.tar.gz";
         let cases = [
             (format!("{hex}  {archive}\n"), Some(digest)),
             (format!("{hex} *{archive}"), Some(digest)),
