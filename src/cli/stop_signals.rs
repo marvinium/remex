@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,16 +15,45 @@ const EXIT_WHEN_A_SIGNAL_FORCES_IT: i32 = 130;
 
 const A_STALLED_TERMINAL_IS_LEFT_AFTER: Duration = Duration::from_millis(200);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Signalled {
+    StopsTheTurn,
+    LeavesTheTurn,
+}
+
 #[derive(Clone, Default)]
-pub(super) struct StopRequest(Arc<Notify>);
+pub(super) struct StopRequest {
+    notify: Arc<Notify>,
+    leaves_the_turn: Arc<AtomicBool>,
+}
 
 impl StopRequest {
-    pub(super) fn request(&self) {
-        self.0.notify_one();
+    pub(super) fn request(&self, signalled: Signalled) {
+        let leaves = signalled == Signalled::LeavesTheTurn;
+        self.leaves_the_turn.store(leaves, Ordering::SeqCst);
+        self.notify.notify_one();
     }
 
-    pub(super) async fn requested(&self) {
-        self.0.notified().await;
+    pub(super) async fn requested(&self) -> Signalled {
+        self.notify.notified().await;
+        match self.leaves_the_turn.load(Ordering::SeqCst) {
+            true => Signalled::LeavesTheTurn,
+            false => Signalled::StopsTheTurn,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Caught {
+    Interrupt,
+    Terminate,
+    Hangup,
+}
+
+fn signalled_by(caught: Caught) -> Signalled {
+    match caught {
+        Caught::Interrupt => Signalled::StopsTheTurn,
+        Caught::Terminate | Caught::Hangup => Signalled::LeavesTheTurn,
     }
 }
 
@@ -67,16 +97,16 @@ async fn hear(stop: StopRequest, groups: RunGroups) {
                 None => std::future::pending().await,
             }
         };
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-            _ = hangup.recv() => {}
+        let caught = tokio::select! {
+            _ = interrupt.recv() => Caught::Interrupt,
+            _ = terminate.recv() => Caught::Terminate,
+            _ = hangup.recv() => Caught::Hangup,
             () = overdue => force(&groups),
-        }
+        };
         match heard(first.map(|at| at.elapsed())) {
             Heard::Stop => {
                 first = Some(Instant::now());
-                stop.request();
+                stop.request(signalled_by(caught));
             }
             Heard::AlreadyStopping => {}
             Heard::Force => force(&groups),
@@ -110,6 +140,17 @@ mod tests {
             (Some(FORCE_AFTER + ms(1)), Heard::Force),
         ] {
             assert_eq!(heard(since_first), expected, "{since_first:?}");
+        }
+    }
+
+    #[test]
+    fn sigint_stops_the_turn_while_sigterm_and_sighup_leave_it_for_a_resume_to_continue() {
+        for (caught, expected) in [
+            (Caught::Interrupt, Signalled::StopsTheTurn),
+            (Caught::Terminate, Signalled::LeavesTheTurn),
+            (Caught::Hangup, Signalled::LeavesTheTurn),
+        ] {
+            assert_eq!(signalled_by(caught), expected, "{caught:?}");
         }
     }
 }

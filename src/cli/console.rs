@@ -20,19 +20,26 @@ use super::program_resume::Resumable;
 use super::program_status::{
     error_report, report, report_with_msg, BLOCKED_ON_A_QUESTION, CLEAR, DONE, IDLE, WORKING,
 };
-use super::stop_signals::StopRequest;
+use super::stop_signals::{Signalled, StopRequest};
 use super::turn_output::{print_turn, reprint, EventSource, TurnEnd};
 
 const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
 const BRACKETED_PASTE_OFF: &[u8] = b"\x1b[?2004l";
 const EXIT_ON_A_STOP_SIGNAL: i32 = 1;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Resumed {
+    No,
+    Settled,
+    CutOff,
+}
+
 pub(super) const NEEDS_A_TERMINAL: &str =
     "Remex needs a terminal on stdin; run it in a terminal pane, for example in a Rex pane";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Moment {
-    Ready { first_prompt: bool },
+    Ready { turn_follows: bool },
     TurnStarted,
     TurnEnded(TurnEnd),
     Exit,
@@ -40,8 +47,8 @@ enum Moment {
 
 fn report_for(moment: &Moment) -> Option<String> {
     match moment {
-        Moment::Ready { first_prompt: true } => None,
-        Moment::Ready { first_prompt: false } => Some(report(IDLE)),
+        Moment::Ready { turn_follows: true } => None,
+        Moment::Ready { turn_follows: false } => Some(report(IDLE)),
         Moment::TurnStarted => Some(report(WORKING)),
         Moment::TurnEnded(TurnEnd::Completed(outcome)) => Some(match outcome {
             Outcome::Done => report(DONE),
@@ -188,6 +195,7 @@ struct Console {
     drafting: bool,
     resumable: Resumable,
     quit_by_key: bool,
+    left_turn_ends: VecDeque<AgentEvent>,
 }
 
 enum Idle {
@@ -240,14 +248,18 @@ impl Console {
         }
     }
 
+    fn leaving(&self) -> bool {
+        self.signalled || self.keys.closed
+    }
+
     async fn wait_while_idle(&mut self) -> Idle {
         loop {
-            if self.signalled || self.keys.closed {
+            if self.leaving() {
                 return Idle::Quit;
             }
             let action = tokio::select! {
                 action = self.keys.next() => action,
-                () = self.stop.requested() => {
+                _ = self.stop.requested() => {
                     self.signalled = true;
                     continue;
                 }
@@ -322,11 +334,19 @@ impl Turn<'_> {
     fn interrupt(&self) {
         let _ = self.console.commands.send(AgentCommand::Interrupt);
     }
+
+    async fn leave(&mut self) {
+        self.console.commands.abandon().await;
+        self.console.left_turn_ends.extend([AgentEvent::Interrupted, AgentEvent::TurnCompleted]);
+    }
 }
 
 impl EventSource for Turn<'_> {
     async fn next_event(&mut self) -> Option<AgentEvent> {
         loop {
+            if let Some(end) = self.console.left_turn_ends.pop_front() {
+                return Some(end);
+            }
             let signalled = self.console.signalled;
             tokio::select! {
                 event = self.events.next() => {
@@ -337,7 +357,7 @@ impl EventSource for Turn<'_> {
                     return event;
                 }
                 action = self.console.keys.next() => match action {
-                    None => self.interrupt(),
+                    None => self.leave().await,
                     Some(action) => {
                         self.console.echo(&action);
                         match action {
@@ -352,9 +372,12 @@ impl EventSource for Turn<'_> {
                         }
                     }
                 },
-                () = self.console.stop.requested(), if !signalled => {
+                how = self.console.stop.requested(), if !signalled => {
                     self.console.signalled = true;
-                    self.interrupt();
+                    match how {
+                        Signalled::StopsTheTurn => self.interrupt(),
+                        Signalled::LeavesTheTurn => self.leave().await,
+                    }
                 }
             }
         }
@@ -367,7 +390,7 @@ pub(super) async fn run_console(
     first_prompt: Option<String>,
     stop: StopRequest,
     resumable: Resumable,
-    resumed: bool,
+    resumed: Resumed,
 ) -> i32 {
     let raw = match RawMode::enter() {
         Ok(raw) => raw,
@@ -377,8 +400,8 @@ pub(super) async fn run_console(
             return 1;
         }
     };
-    let transcript =
-        resumed.then(|| crate::agent::transcript(&agent_config.conversation, &agent_config.tools));
+    let transcript = (resumed != Resumed::No)
+        .then(|| crate::agent::transcript(&agent_config.conversation, &agent_config.tools));
     let (commands, mut events) = AgentHandle::spawn_with(backend, agent_config);
     let mut out = LineTracked::new(std::io::stdout());
     let mut err = out.sharing(std::io::stderr());
@@ -395,27 +418,31 @@ pub(super) async fn run_console(
         drafting: false,
         resumable,
         quit_by_key: false,
+        left_turn_ends: VecDeque::new(),
     };
-    console.emit(&Moment::Ready { first_prompt: first_prompt.is_some() });
+    let mut cut_off = resumed == Resumed::CutOff;
+    console.emit(&Moment::Ready { turn_follows: cut_off || first_prompt.is_some() });
     console.report_resumable();
     let mut pending = first_prompt;
     loop {
-        let text = match pending.take() {
-            Some(text) => text,
-            None => match console.wait_while_idle().await {
-                Idle::Submit(text) => text,
+        let command = if std::mem::take(&mut cut_off) {
+            AgentCommand::Continue
+        } else if let Some(text) = pending.take().filter(|_| !console.leaving()) {
+            AgentCommand::UserMessage(text)
+        } else {
+            match console.wait_while_idle().await {
+                Idle::Submit(text) => AgentCommand::UserMessage(text),
                 Idle::Quit => break,
-            },
+            }
         };
         console.emit(&Moment::TurnStarted);
-        let _ = console.commands.send(AgentCommand::UserMessage(text));
+        let _ = console.commands.send(command);
         let mut follow_ups = FollowUps::after_submitting();
         let end = loop {
             let mut turn =
                 Turn { console: &mut console, events: &mut events, follow_ups: &mut follow_ups };
             let end = print_turn(&mut turn, &mut out, &mut err).await;
-            let leaving = console.signalled || console.keys.closed;
-            if leaving || !follow_ups.another_turn_follows() {
+            if console.leaving() || !follow_ups.another_turn_follows() {
                 break end;
             }
         };
@@ -451,8 +478,8 @@ mod tests {
     #[test]
     fn each_moment_reports_its_program_status() {
         let cases = [
-            (Moment::Ready { first_prompt: false }, Some("\x1b]7501;state=idle:app=remex\x1b\\")),
-            (Moment::Ready { first_prompt: true }, None),
+            (Moment::Ready { turn_follows: false }, Some("\x1b]7501;state=idle:app=remex\x1b\\")),
+            (Moment::Ready { turn_follows: true }, None),
             (Moment::TurnStarted, Some("\x1b]7501;state=working:app=remex\x1b\\")),
             (
                 Moment::TurnEnded(TurnEnd::Completed(Outcome::Done)),

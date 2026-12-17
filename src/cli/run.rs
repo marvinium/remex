@@ -8,7 +8,7 @@ use crate::agent::upgrade::start_in_background;
 use crate::agent::{install_tls_provider, resume, Config, Reopened, Sessions, TEST_SCRIPT_ENV};
 
 use super::args::{from_env, Cli, Command, EXIT_USAGE};
-use super::console::{run_console, NEEDS_A_TERMINAL};
+use super::console::{run_console, Resumed, NEEDS_A_TERMINAL};
 use super::endpoint_model::{adopt_endpoint_default_model, must_set_model, EndpointModel};
 use super::mcp_call::run_mcp_call;
 use super::program_resume::{command_name, take_token, Reporter, Resumable, Token};
@@ -35,7 +35,7 @@ pub fn main() {
         std::process::exit(EXIT_USAGE);
     }
     let workspace = Workspace::open(&cli);
-    if let Some(reopened) = &workspace.reopened {
+    if let Some((reopened, _)) = &workspace.reopened {
         let (flag, file) = (cli.model.as_deref(), reopened.log.path());
         run_saved_model(&mut config, flag, reopened.provider.as_deref(), &reopened.model, file)
             .unwrap_or_else(|msg| fail_to_start(&msg));
@@ -54,7 +54,7 @@ pub fn main() {
 struct Workspace {
     project: PathBuf,
     sessions: Option<Sessions>,
-    reopened: Option<Reopened>,
+    reopened: Option<(Reopened, Resumed)>,
 }
 
 impl Workspace {
@@ -104,9 +104,12 @@ async fn run(
     let backend =
         backend_for(&config, test_script.as_deref()).unwrap_or_else(|msg| fail_to_start(&msg));
 
-    let (log, conversation) = match reopened {
-        Some(Reopened { log, history, .. }) => (Some(log), Some(history)),
-        None => (sessions.as_ref().map(|sessions| create(sessions, &config.endpoint.name)), None),
+    let (log, conversation, resumed) = match reopened {
+        Some((Reopened { log, history, .. }, resumed)) => (Some(log), Some(history), resumed),
+        None => {
+            let log = sessions.as_ref().map(|sessions| create(sessions, &config.endpoint.name));
+            (log, None, Resumed::No)
+        }
     };
     let session = log.as_ref().map(|log| (log.id().to_string(), log.path().to_path_buf()));
 
@@ -114,7 +117,6 @@ async fn run(
     let Wired { mut agent_config, mcp, mut warnings } =
         wire_agent(&project, &config, test_script.is_none(), unrecorded).await;
     agent_config.log = log;
-    let resumed = conversation.is_some();
     agent_config.conversation = conversation.unwrap_or_default();
     let bridge = open_bridge(&mcp, &mut warnings);
     let groups = RunGroups::record();
@@ -169,11 +171,13 @@ fn run_saved_model(
     })
 }
 
-fn reopen(sessions: Option<&Sessions>, id: &str) -> Reopened {
+fn reopen(sessions: Option<&Sessions>, id: &str) -> (Reopened, Resumed) {
     let sessions = sessions.unwrap_or_else(|| {
         fail_to_start(&format!("cannot resume session {id}: there is no data directory"))
     });
-    resume(sessions, id).unwrap_or_else(|err| fail_to_start(&format!("cannot resume: {err}")))
+    let (reopened, cut_off) =
+        resume(sessions, id).unwrap_or_else(|err| fail_to_start(&format!("cannot resume: {err}")));
+    (reopened, if cut_off { Resumed::CutOff } else { Resumed::Settled })
 }
 
 fn create(sessions: &Sessions, provider: &str) -> crate::agent::SessionLog {

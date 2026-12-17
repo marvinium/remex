@@ -2460,3 +2460,19 @@ async fn a_steer_queued_during_the_round_the_loop_guard_ends_becomes_the_next_tu
     assert_eq!(seen.len(), 7, "six guarded steps, then the steer's own turn");
     assert_eq!(last_text(&seen[6]), "try the workspace root", "the steer is the new request");
 }
+
+#[tokio::test]
+async fn continuing_runs_a_turn_on_the_history_as_it_stands_without_adding_a_user_message() {
+    let held = vec![Message::user("go"), Message::note("<remex:resumed>\nn\n</remex:resumed>")];
+    let (backend, _) = ScriptedBackend::new(vec![text(&["carried on"])]);
+    let conversation = History::from_messages(held.clone());
+    let mut run =
+        Run::start(backend.clone(), |root| AgentConfig { conversation, ..AgentConfig::new(root) });
+    run.send(AgentCommand::Continue);
+    let events = collect_until_idle(&mut run.events).await;
+    assert!(matches!(events.first(), Some(AgentEvent::TurnStarted)), "{events:?}");
+    assert!(matches!(events.last(), Some(AgentEvent::TurnCompleted)), "{events:?}");
+    assert_eq!(backend.requests(), 1, "{events:?}");
+    let sent: Vec<Message> = backend.history(0).iter().map(|m| (**m).clone()).collect();
+    assert_eq!(sent, held, "the model reads the held history and nothing more");
+}

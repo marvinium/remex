@@ -9,7 +9,7 @@ The console runs in a terminal, reports its state through OSC 7501, and reports 
 | Command | What it does |
 | --- | --- |
 | `remex [--model PROVIDER/MODEL] [PROMPT…]` | Starts the console; the words of `PROMPT` join into the first message |
-| `remex --resume ID [--model PROVIDER/MODEL] [PROMPT…]` | Continues this project's saved session `ID` with the session's provider and model unless `--model` names one; reprints the whole transcript with its error lines, then reports `idle` or runs `PROMPT` |
+| `remex --resume ID [--model PROVIDER/MODEL] [PROMPT…]` | Continues this project's saved session `ID` with the session's provider and model unless `--model` names one; reprints the whole transcript with its error lines. Then it reports `idle` or runs `PROMPT`; a turn cut off mid-run goes on first, see [Program Resume](#program-resume) |
 | `remex status [--json] [--model PROVIDER/MODEL]` | Prints the configuration in effect, or one line of JSON |
 | `remex --help`, `remex --version` | Prints help or the version |
 
@@ -49,6 +49,8 @@ The console reports its state only when stdout is a terminal, through the [Progr
 ## Program Resume
 
 When `OSC7577_TOKEN` is set, the console reports `remex --resume ID` with its project directory through the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume), OSC 7577. It reports once its session first has content, and clears the report when the user quits. After a Rex server restart, Rex runs that command only if a trust rule accepts it; see [Resume after a Rex restart](setup.md#resume-after-a-rex-restart). A clean quit also prints a `resume: remex --resume ID` line.
+
+SIGTERM, SIGHUP, or a closed stdin, as a Rex server restart sends, ends the process and leaves a running turn as it was. On resume, Remex answers each cut-off call as interrupted, tells the model the session resumed, and carries that turn on while reporting `working`. A cut-off call does not run again; the model is told to check its effects first. `Esc`, `Ctrl+C`, and SIGINT stop the turn instead, so a resume reports `idle`, as it does after a turn that had ended.
 
 ## Context and compaction
 

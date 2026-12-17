@@ -6,7 +6,9 @@ use crate::agent::history::{
     item_call, item_text, part_texts, raw_arguments, Author, Message, UserPart,
 };
 
-const SNIPPET_CHARS: usize = 2_000;
+const SNIPPET_HEAD_CHARS: usize = 1_000;
+
+const SNIPPET_TAIL_CHARS: usize = 1_000;
 
 const AFTER_OVERFLOW_SHARE: u64 = 2;
 
@@ -15,10 +17,15 @@ const CHARS_PER_TOKEN_IN_CODE: u64 = 3;
 const SUMMARY_SEPARATOR: &str = "\n\n";
 
 fn snippet(text: &str) -> String {
-    match text.char_indices().nth(SNIPPET_CHARS) {
-        Some((end, _)) => format!("{}\n[{} more characters cut]", &text[..end], text.len() - end),
-        None => text.to_owned(),
+    let chars = text.chars().count();
+    let cut = chars.saturating_sub(SNIPPET_HEAD_CHARS + SNIPPET_TAIL_CHARS);
+    if cut == 0 {
+        return text.to_owned();
     }
+    let byte_at = |nth: usize| text.char_indices().nth(nth).map_or(text.len(), |(at, _)| at);
+    let head_end = byte_at(SNIPPET_HEAD_CHARS);
+    let tail_start = byte_at(SNIPPET_HEAD_CHARS + cut);
+    format!("{}\n[{cut} characters cut]\n{}", &text[..head_end], &text[tail_start..])
 }
 
 fn keep_end(text: &str, budget: usize) -> String {
@@ -96,4 +103,48 @@ pub(super) fn overflow_ask(older: &[Arc<Message>], previous: Option<&str>, limit
         within(max_tokens)
     );
     Ask::Separate { system: SYSTEM, prompt, max_tokens }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_snippet_keeps_its_first_and_last_thousand_characters_and_counts_what_it_cuts() {
+        let ascii_head = "h".repeat(SNIPPET_HEAD_CHARS);
+        let ascii_tail = "t".repeat(SNIPPET_TAIL_CHARS);
+        let wide_head = "é".repeat(SNIPPET_HEAD_CHARS);
+        let wide_tail = "ø".repeat(SNIPPET_TAIL_CHARS);
+        let cases: [(String, String); 5] = [
+            (String::new(), String::new()),
+            ("short".into(), "short".into()),
+            (format!("{ascii_head}{ascii_tail}"), format!("{ascii_head}{ascii_tail}")),
+            (
+                format!("{ascii_head}xyz{ascii_tail}"),
+                format!("{ascii_head}\n[3 characters cut]\n{ascii_tail}"),
+            ),
+            (
+                format!("{wide_head}{}{wide_tail}", "日".repeat(7)),
+                format!("{wide_head}\n[7 characters cut]\n{wide_tail}"),
+            ),
+        ];
+        for (text, want) in cases {
+            assert_eq!(snippet(&text), want, "{} chars", text.chars().count());
+        }
+    }
+
+    #[test]
+    fn an_error_at_the_end_of_a_long_tool_result_reaches_the_summary_prompt() {
+        let text = format!("{}error: the build failed", "progress\n".repeat(1_000));
+        let result =
+            UserPart::Result { call_id: "c1".into(), name: "shell".into(), text, is_error: true };
+        let message = Message::User(crate::agent::history::UserMessage {
+            author: Author::User,
+            parts: vec![result],
+        });
+        let flat = flattened(&[Arc::new(message)]);
+        assert!(flat.starts_with("[Tool error]: progress\n"), "{flat}");
+        assert!(flat.ends_with("error: the build failed"), "{flat}");
+        assert!(flat.contains(" characters cut]\n"), "{flat}");
+    }
 }

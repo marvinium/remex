@@ -7,6 +7,7 @@ pub fn output_limit_error(max_output_tokens: u64) -> String {
 #[derive(Debug, Clone)]
 pub enum AgentCommand {
     UserMessage(String),
+    Continue,
     Interrupt,
 }
 

@@ -23,6 +23,7 @@ A wingman that exits at once hit a startup or usage error before its first turn.
 | A wingman's terminal closes within a second of its launch | The reaper found no running lead for its label: `@LEAD` must be the last six characters of your `$REX_BLOCK`; see [Wingmen and the panel](setup.md#wingmen-and-the-panel) |
 | The wingman's terminal closed before you read it | Remex exited after its first 250 ms, such as on a crash. Task a new one with `exit: {on_completion: false}` in `options` to keep its terminal |
 | A wait never returns | Read `rex block call -b w1@3f9a2c program_status`; `working` means the turn still runs, and `idle` means it was interrupted |
+| A wingman reports `working` right after a Rex restart | It carries on the turn the restart cut off; wait for it as usual. See [Program Resume](contract.md#program-resume) |
 | Wingmen are gone after a Rex restart | Add the trust rule in [Resume after a Rex restart](setup.md#resume-after-a-rex-restart) |
 | A wingman came back as a shell | `remex` is not on the login shell's PATH, or `rex config check` lists no `remex` rule |
 

@@ -15,6 +15,9 @@ const RESULT_SUMMARY_BYTES: usize = 200;
 
 pub(super) const NOT_PERFORMED: &str = "Interrupted: this operation was not performed.";
 
+pub(super) const SKIPPED_FOR_A_NEW_MESSAGE: &str = "Not performed: a new message arrived before \
+     this call started. Read it, then decide whether this call is still needed.";
+
 pub const INTERRUPTED_BY_USER: &str = "Interrupted: the user stopped this call before it finished.";
 
 pub const INTERRUPTED_PARTIAL_HEADING: &str =
@@ -34,6 +37,7 @@ impl Session<'_> {
 
         let mut outcomes: Vec<ToolOutcome> = Vec::with_capacity(tool_uses.len());
         let mut interrupted = false;
+        let mut steered = false;
 
         for indices in runs {
             for &i in &indices {
@@ -53,8 +57,12 @@ impl Session<'_> {
                 })?;
             }
 
+            interrupted |= self.take_queued_commands()?;
+            steered |= !interrupted && !self.state.pending_user.is_empty();
             let produced: Vec<ToolOutcome> = if interrupted {
                 indices.iter().map(|_| ToolOutcome::not_performed()).collect()
+            } else if steered {
+                indices.iter().map(|_| ToolOutcome::skipped_for_a_new_message()).collect()
             } else if let [i] = indices[..] {
                 vec![self.run_one_tool(&tool_uses[i], &mut interrupted).await?]
             } else {
@@ -84,18 +92,22 @@ impl Session<'_> {
 
         let mut loop_guard_stop = false;
         if !interrupted {
-            let round: Vec<CallObservation> = tool_uses
+            let performed: Vec<usize> =
+                (0..outcomes.len()).filter(|&i| outcomes[i].performed).collect();
+            let round: Vec<CallObservation> = performed
                 .iter()
-                .zip(&outcomes)
-                .map(|(tu, o)| CallObservation {
-                    tool: tu.name.clone(),
-                    is_error: o.is_error,
-                    message: o.content.clone(),
-                    write_key: write_signature(tu, self.config.tools.write_action(&tu.name)),
+                .map(|&i| CallObservation {
+                    tool: tool_uses[i].name.clone(),
+                    is_error: outcomes[i].is_error,
+                    message: outcomes[i].content.clone(),
+                    write_key: write_signature(
+                        &tool_uses[i],
+                        self.config.tools.write_action(&tool_uses[i].name),
+                    ),
                 })
                 .collect();
             if let Some(fired) = self.state.loop_guard.observe_round(&round) {
-                outcomes[fired.index].content.push_str(&fired.directive);
+                outcomes[performed[fired.index]].content.push_str(&fired.directive);
                 crate::dbglog!(
                     "agent.tool",
                     "loop guard fired (terminating={}): {}",
@@ -122,17 +134,26 @@ impl Session<'_> {
         self.config.tools.get(&tu.name).is_some_and(|tool| tool.read_only())
     }
 
-    pub(super) fn admit(
-        &self,
-        tool_use: &ToolUse,
-    ) -> Result<Arc<dyn crate::agent::tool::Tool>, String> {
-        let Some(tool) = self.config.tools.get(&tool_use.name) else {
-            return Err(format!("unknown tool: {}", tool_use.name));
-        };
-        match crate::agent::tool::arguments_refusal(tool.as_ref(), tool_use) {
-            Some(refusal) => Err(refusal),
-            None => Ok(tool.clone()),
+    fn take_queued_commands(&mut self) -> Result<bool, Closed> {
+        while let Ok(command) = self.commands.try_recv() {
+            if self.interrupts(command)? {
+                return Ok(true);
+            }
         }
+        Ok(false)
+    }
+
+    pub(super) fn admit(&self, tool_use: &ToolUse) -> Result<Admitted, String> {
+        let Some(tool) = self.config.tools.get(&tool_use.name) else {
+            let available = self.config.tools.iter().map(|tool| tool.name().to_string());
+            return Err(unknown_tool(&tool_use.name, available));
+        };
+        if let Some(refusal) = crate::agent::tool::arguments_refusal(tool.as_ref(), tool_use) {
+            return Err(refusal);
+        }
+        let mut args = tool_use.arguments.clone();
+        crate::agent::tools::validate::whole_numbers_as_integers(&tool.parameters(), &mut args);
+        Ok((tool.clone(), args))
     }
 
     pub(super) fn redact_outcome(&self, tool: &str, outcome: &mut ToolOutcome) {
@@ -179,20 +200,17 @@ impl Session<'_> {
         let jobs: Vec<ParallelJob> = indices
             .iter()
             .enumerate()
-            .map(|(slot, &i)| {
-                let tu = &tool_uses[i];
-                ParallelJob {
-                    slot,
-                    tool: self.admit(tu),
-                    args: tu.arguments.clone(),
-                    ctx: ctx.clone(),
-                }
+            .map(|(slot, &i)| ParallelJob {
+                slot,
+                admitted: self.admit(&tool_uses[i]),
+                ctx: ctx.clone(),
             })
             .collect();
 
         let stopped = AtomicBool::new(false);
+        let steered = AtomicBool::new(false);
         let stream = futures::stream::iter(jobs)
-            .map(|job| run_parallel_job(job, &stopped))
+            .map(|job| run_parallel_job(job, &stopped, &steered))
             .buffer_unordered(concurrency);
         tokio::pin!(stream);
 
@@ -202,7 +220,7 @@ impl Session<'_> {
                 done[slot] = Some(outcome);
             }
         };
-        if self.race_interrupt(all_done).await?.is_none() {
+        if self.race_noting_steers(all_done, &steered).await?.is_none() {
             *interrupted = true;
             stopped.store(true, Ordering::SeqCst);
         }
@@ -219,17 +237,15 @@ impl Session<'_> {
         tool_use: &ToolUse,
         interrupted: &mut bool,
     ) -> Result<ToolOutcome, Closed> {
-        let tool = match self.admit(tool_use) {
-            Ok(tool) => tool,
+        let (tool, args) = match self.admit(tool_use) {
+            Ok(admitted) => admitted,
             Err(refused) => return Ok(ToolOutcome::error(refused)),
         };
 
         let (partial_tx, mut partial_rx) = mpsc::unbounded_channel::<String>();
         let config = self.config;
-        let fut = Box::pin(crate::agent::partial::scope(
-            partial_tx,
-            tool.execute(tool_use.arguments.clone(), &config.context),
-        ));
+        let fut =
+            Box::pin(crate::agent::partial::scope(partial_tx, tool.execute(args, &config.context)));
         let finish = self.race_interrupt(fut).await?;
         *interrupted |= finish.is_none();
         let produced: Vec<String> = std::iter::from_fn(|| partial_rx.try_recv().ok()).collect();
@@ -244,19 +260,25 @@ pub(super) struct ToolOutcome {
     pub(super) is_error: bool,
     payload: Option<ToolPayload>,
     pub(super) images: Vec<ImageData>,
+    performed: bool,
 }
 
 impl ToolOutcome {
     pub(super) fn ok(content: String, payload: Option<ToolPayload>) -> Self {
-        Self { content, is_error: false, payload, images: Vec::new() }
+        Self { content, is_error: false, payload, images: Vec::new(), performed: true }
     }
 
     pub(super) fn error(content: impl Into<String>) -> Self {
-        Self { content: content.into(), is_error: true, payload: None, images: Vec::new() }
+        let content = content.into();
+        Self { content, is_error: true, payload: None, images: Vec::new(), performed: true }
     }
 
     fn not_performed() -> Self {
-        Self::error(NOT_PERFORMED)
+        Self { performed: false, ..Self::error(NOT_PERFORMED) }
+    }
+
+    fn skipped_for_a_new_message() -> Self {
+        Self { performed: false, ..Self::error(SKIPPED_FOR_A_NEW_MESSAGE) }
     }
 }
 
@@ -277,21 +299,38 @@ pub(super) fn interrupted_outcome(produced: &str) -> ToolOutcome {
     ToolOutcome::error(format!("{INTERRUPTED_BY_USER} {INTERRUPTED_PARTIAL_HEADING}\n\n{produced}"))
 }
 
+pub(super) type Admitted = (Arc<dyn crate::agent::tool::Tool>, serde_json::Value);
+
+pub(super) fn unknown_tool(name: &str, available: impl Iterator<Item = String>) -> String {
+    let mut available: Vec<String> = available.collect();
+    available.sort();
+    if available.is_empty() {
+        return format!("unknown tool: {name}; no tools are available");
+    }
+    format!("unknown tool: {name}; available tools: {}", available.join(", "))
+}
+
 struct ParallelJob {
     slot: usize,
-    tool: Result<Arc<dyn crate::agent::tool::Tool>, String>,
-    args: serde_json::Value,
+    admitted: Result<Admitted, String>,
     ctx: ToolContext,
 }
 
-async fn run_parallel_job(job: ParallelJob, stopped: &AtomicBool) -> (usize, ToolOutcome) {
-    let ParallelJob { slot, tool, args, ctx } = job;
+async fn run_parallel_job(
+    job: ParallelJob,
+    stopped: &AtomicBool,
+    steered: &AtomicBool,
+) -> (usize, ToolOutcome) {
+    let ParallelJob { slot, admitted, ctx } = job;
     if stopped.load(Ordering::SeqCst) {
         return (slot, ToolOutcome::not_performed());
     }
-    let outcome = match tool {
+    if steered.load(Ordering::SeqCst) {
+        return (slot, ToolOutcome::skipped_for_a_new_message());
+    }
+    let outcome = match admitted {
         Err(refused) => ToolOutcome::error(refused),
-        Ok(tool) => tool.execute(args, &ctx).await.into(),
+        Ok((tool, args)) => tool.execute(args, &ctx).await.into(),
     };
     (slot, outcome)
 }

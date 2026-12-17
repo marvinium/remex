@@ -86,6 +86,14 @@ impl AgentCommands {
         }
     }
 
+    pub async fn abandon(&self) {
+        drop(taken(&self.tx));
+        if let Some(task) = taken(&self.task) {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
     pub fn model_name(&self) -> &str {
         &self.model_name
     }

@@ -12,6 +12,10 @@ const MISFIT: &str = "Not run: the arguments of `{tool}` do not fit its schema: 
 
 const SHOWN_PROBLEMS: usize = 5;
 
+const TWO_TO_THE_63: f64 = 9_223_372_036_854_775_808.0;
+
+const TWO_TO_THE_64: f64 = 18_446_744_073_709_551_616.0;
+
 pub(crate) fn refusal(tool: &str, schema: &Value, arguments: &Value) -> Option<String> {
     let Value::Object(fields) = arguments else {
         let echoed = crate::agent::entries::echoed_arguments(arguments);
@@ -41,6 +45,45 @@ pub(crate) fn refusal(tool: &str, schema: &Value, arguments: &Value) -> Option<S
         named.push(format!("and {} more", problems.len() - SHOWN_PROBLEMS));
     }
     Some(MISFIT.replace("{tool}", tool).replace("{problems}", &named.join("; ")))
+}
+
+pub(crate) fn whole_numbers_as_integers(schema: &Value, value: &mut Value) {
+    let Value::Object(schema) = schema else { return };
+    match value {
+        Value::Number(_) if schema.get("type") == Some(&Value::from("integer")) => {
+            if let Some(integer) = as_integer(value) {
+                *value = integer;
+            }
+        }
+        Value::Object(fields) => {
+            let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            for (key, field) in fields.iter_mut() {
+                if let Some(property) = properties.get(key) {
+                    whole_numbers_as_integers(property, field);
+                }
+            }
+        }
+        Value::Array(items) => {
+            let Some(each) = schema.get("items") else { return };
+            for item in items {
+                whole_numbers_as_integers(each, item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn as_integer(value: &Value) -> Option<Value> {
+    if value.is_i64() || value.is_u64() {
+        return None;
+    }
+    let n = value.as_f64()?;
+    if n.fract() != 0.0 || !(-TWO_TO_THE_63..TWO_TO_THE_64).contains(&n) {
+        return None;
+    }
+    Some(if n < 0.0 { Value::from(n as i64) } else { Value::from(n as u64) })
 }
 
 fn closed_properties(schema: &Value) -> Option<&Map<String, Value>> {
@@ -143,7 +186,7 @@ fn place(at: &str) -> &str {
 fn has_type(wanted: &str, value: &Value) -> bool {
     match wanted {
         "string" => value.is_string(),
-        "integer" => value.is_i64() || value.is_u64(),
+        "integer" => value.is_i64() || value.is_u64() || as_integer(value).is_some(),
         "number" => value.is_number(),
         "boolean" => value.is_boolean(),
         "array" => value.is_array(),
@@ -212,6 +255,9 @@ mod tests {
             (json!({}), &["/path is missing"]),
             (json!({"path": "a", "depth": -1}), &["/depth must be at least 0, not -1"]),
             (json!({"path": "a", "depth": 1.5}), &["/depth must be an integer, not a number"]),
+            (json!({"path": "a", "depth": 30.0}), &[]),
+            (json!({"path": "a", "depth": 1e300}), &["/depth must be an integer, not a number"]),
+            (json!({"path": "a", "depth": -2.0}), &["/depth must be at least 0, not -2.0"]),
             (json!({"path": "a", "hidden": "yes"}), &["/hidden must be a boolean, not a string"]),
             (json!({"path": "a", "edits": []}), &["/edits must hold at least 1 item, not 0"]),
             (
@@ -283,6 +329,56 @@ mod tests {
              /c is missing; /d is missing; /e is missing; and 2 more. Call it again with \
              arguments that fit."
         );
+    }
+
+    #[test]
+    fn a_whole_number_where_an_integer_is_declared_reaches_the_tool_as_an_integer() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer"},
+                "ratio": {"type": "number"},
+                "pages": {"type": "array", "items": {"type": "integer"}},
+                "nested": {"type": "object", "properties": {"depth": {"type": "integer"}}}
+            }
+        });
+        let cases = [
+            (json!({"limit": 30.0}), json!({"limit": 30})),
+            (json!({"limit": -4.0}), json!({"limit": -4})),
+            (json!({"limit": 30}), json!({"limit": 30})),
+            (json!({"limit": 30.5}), json!({"limit": 30.5})),
+            (json!({"limit": 1e300}), json!({"limit": 1e300})),
+            (json!({"limit": "30"}), json!({"limit": "30"})),
+            (json!({"ratio": 2.0}), json!({"ratio": 2.0})),
+            (json!({"pages": [1.0, 2.0, 2.5]}), json!({"pages": [1, 2, 2.5]})),
+            (json!({"nested": {"depth": 3.0}}), json!({"nested": {"depth": 3}})),
+            (json!({"other": 3.0}), json!({"other": 3.0})),
+        ];
+        for (arguments, expected) in cases {
+            let mut got = arguments.clone();
+            whole_numbers_as_integers(&schema, &mut got);
+            assert_eq!(got, expected, "{arguments}");
+            assert_eq!(got.to_string(), expected.to_string(), "{arguments}");
+        }
+    }
+
+    #[test]
+    fn a_whole_float_counts_as_an_integer_only_within_the_range_an_integer_can_hold() {
+        let cases = [
+            (json!(30.0), true),
+            (json!(-30.0), true),
+            (json!(0.0), true),
+            (json!(-9_223_372_036_854_775_808.0), true),
+            (json!(18_446_744_073_709_549_568.0), true),
+            (json!(18_446_744_073_709_551_616.0), false),
+            (json!(-9_223_372_036_854_777_856.0), false),
+            (json!(30.5), false),
+            (json!(30), true),
+            (json!("30"), false),
+        ];
+        for (value, integer) in cases {
+            assert_eq!(has_type("integer", &value), integer, "{value}");
+        }
     }
 
     #[test]

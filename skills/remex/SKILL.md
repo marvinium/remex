@@ -36,6 +36,13 @@ rex api call -s "$REX_BLOCK" session.move_block "$(jq -nc --arg a "$REX_BLOCK" \
   --arg b "$(rex block inspect w1@3f9a2c --json | jq -r .block.block_id)" '{block_id: $b, anchor_block_id: $a}')"
 ```
 
+## What to hand a wingman
+
+- Hand a wingman any task you can state with a check: triage one failure, search logs or code, write tests to a spec, a mechanical edit. Bulky reads stay in its context, not yours.
+- Keep what needs your user's decision, a device, or someone's reply.
+- Judge a wingman by its results, not its model's name: hand it one task, then check the result.
+- The provider in your user's config is the one they chose for this. Ask once at setup whether it may receive their code, not per task.
+
 ## The brief
 
 - State the task in one or two sentences, naming real files and commands.
@@ -102,7 +109,7 @@ rex block close w1@3f9a2c
 
 - `rex capture` prints the screen and scrollback: one line per tool call, `[failed]` on a failure, then the final reply and outcome line.
 - `rex send` types the message and `rex send-key enter` submits it. Keep a message on one line. Rex sends whatever the wingman's state; read the state first, and send only after the wingman has reported one.
-- A send to a working wingman steers it: the model sees the message at its next step. To an idle, done, or blocked wingman, it starts a turn with context kept. Call the wait after a send: its first check comes 2 seconds later, once the turn has started.
+- A send to a working wingman steers it: the model sees the message at its next step. Calls it has not started yet are skipped, so it can drop them. To an idle, done, or blocked wingman, it starts a turn with context kept. Call the wait after a send: its first check comes 2 seconds later, once the turn has started.
 - `escape` presses `Esc`. The wingman stops the turn, reports `idle`, and keeps its context. If a steer is queued, it runs next and `idle` never comes.
 - Once you accept a result, close the wingman's terminal with `rex block close`. Close every wingman you started before you stop.
 
@@ -127,7 +134,7 @@ You are a blocked wingman's user.
 
 - On network trouble, rate limits, or server faults, Remex retries for up to 2 minutes while reporting `working`. Then the turn fails with `still failing at the end of the recovery window`.
 - After `error`, the wingman stays alive. Read why, then send a message to retry, or close it.
-- When the Rex server restarts, every program in it ends. Rex starts a wingman again with `remex --resume ID` only when your user's Rex config trusts it; see [Program Resume](references/contract.md#program-resume). A resumed wingman reprints its transcript and reports `idle`. It runs inside a shell, so when it exits its terminal stays at a prompt and the wait never returns; close it with `rex block close`.
+- When the Rex server restarts, every program in it ends. Rex starts a wingman again with `remex --resume ID` only when your user's Rex config trusts it; see [Program Resume](references/contract.md#program-resume). A resumed wingman carries on a turn the restart cut off, reporting `working`; otherwise it reports `idle`. It runs inside a shell, so when it exits its terminal stays at a prompt and the wait never returns; close it with `rex block close`.
 - A crashed wingman's context is lost. For one that crashed, was closed, or failed again, task a new one in the same directory. Brief it to inspect the directory first with `git status` and `git log`, and not to repeat an action outside it, such as a push.
 
 ## References

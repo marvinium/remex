@@ -7,6 +7,8 @@ use crate::agent::history::{item_call, part_texts, Reply, Usage};
 
 const COMPLETED: &str = "completed";
 const INCOMPLETE: &str = "incomplete";
+const FAILED: &str = "failed";
+const CANCELLED: &str = "cancelled";
 const MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
 const CONTENT_FILTER: &str = "content_filter";
 const SUMMARY_SEPARATOR: &str = "\n\n";
@@ -97,8 +99,12 @@ impl Decoder {
     fn read(&mut self, frame: Value, events: &mut Vec<Event>) {
         let kind = text_at(&frame, "type").unwrap_or_default().to_owned();
         let errored = frame.get("error").is_some_and(|error| !error.is_null());
-        if errored || kind == "error" || kind == "response.failed" {
+        if errored || kind == "error" {
             events.push(Event::Failed(failure::from_stream_payload(&frame)));
+            return;
+        }
+        if let Some(status) = failed_status(&kind, &frame) {
+            events.push(Event::Failed(failure::from_ended_response(&frame, status)));
             return;
         }
         match kind.as_str() {
@@ -295,6 +301,18 @@ impl Decoder {
             events.push(Event::Usage(usage_of(usage)));
         }
         events.push(Event::Ended(finish_reason(incomplete, &response)));
+    }
+}
+
+fn failed_status<'a>(kind: &str, frame: &'a Value) -> Option<&'a str> {
+    match kind {
+        "response.failed" => Some(FAILED),
+        "response.cancelled" => Some(CANCELLED),
+        "response.completed" | "response.incomplete" => frame
+            .pointer("/response/status")
+            .and_then(Value::as_str)
+            .filter(|status| [FAILED, CANCELLED].contains(status)),
+        _ => None,
     }
 }
 
@@ -1275,6 +1293,81 @@ mod tests {
             let err = read.ended.expect_err("the failure ends the stream");
             assert!(err.to_string().contains("server_error"), "{frame}: {err}");
             assert!(err.to_string().contains("boom"), "{frame}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_terminal_response_whose_status_is_failed_or_cancelled_fails_the_turn_by_its_error() {
+        let ended = |kind: &str, status: Option<&str>, error: Value| {
+            let mut response = json!({"output": [message("msg_1", "hi")], "error": error});
+            if let Some(status) = status {
+                response["status"] = json!(status);
+            }
+            json!({"type": kind, "response": response})
+        };
+        let stated = |code: &str, message: &str| json!({"code": code, "message": message});
+        let retry = Cause::Transient { retry_after: None };
+        let table = [
+            (
+                ended("response.completed", Some("failed"), stated("server_error", "boom")),
+                retry,
+                "server_error: boom",
+            ),
+            (
+                ended("response.completed", Some("failed"), stated("invalid_prompt", "flagged")),
+                Cause::InvalidRequest,
+                "invalid_prompt: flagged",
+            ),
+            (
+                ended(
+                    "response.completed",
+                    Some("failed"),
+                    stated("context_length_exceeded", "too long"),
+                ),
+                Cause::ContextOverflow,
+                "context_length_exceeded: too long",
+            ),
+            (
+                ended("response.completed", Some("failed"), Value::Null),
+                retry,
+                "the response ended as failed",
+            ),
+            (
+                ended("response.completed", Some("cancelled"), Value::Null),
+                retry,
+                "the response ended as cancelled",
+            ),
+            (
+                ended("response.incomplete", Some("cancelled"), Value::Null),
+                retry,
+                "the response ended as cancelled",
+            ),
+            (
+                ended(
+                    "response.completed",
+                    Some("cancelled"),
+                    json!({"code": "content_policy_violation"}),
+                ),
+                Cause::InvalidRequest,
+                "the response ended as cancelled: content_policy_violation",
+            ),
+            (
+                ended("response.cancelled", None, Value::Null),
+                retry,
+                "the response ended as cancelled",
+            ),
+            (ended("response.failed", None, Value::Null), retry, "the response ended as failed"),
+            (
+                ended("response.failed", Some("failed"), stated("server_is_overloaded", "busy")),
+                retry,
+                "server_is_overloaded: busy",
+            ),
+        ];
+        for (frame, cause, message) in table {
+            let read = read(&sse(std::slice::from_ref(&frame)));
+            let err = read.ended.expect_err("a failed or cancelled response is no turn");
+            assert_eq!(err.cause(), cause, "{frame}");
+            assert_eq!(err.retry_reason(), message, "{frame}");
         }
     }
 

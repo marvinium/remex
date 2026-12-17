@@ -483,7 +483,13 @@ async fn a_parallel_run_refuses_each_misfit_call_in_its_own_slot_and_runs_the_re
         }
     }
     assert_eq!(outcomes[misfits.len() + 1].content, "ran");
-    assert_eq!(outcomes[misfits.len() + 2].content, "unknown tool: no_such_tool");
+    let unknown = &outcomes[misfits.len() + 2].content;
+    let listed = unknown.strip_prefix("unknown tool: no_such_tool; available tools: ");
+    let listed: Vec<&str> = listed.expect(unknown).split(", ").collect();
+    let mut registered: Vec<&str> = fx.config.tools.iter().map(|tool| tool.name()).collect();
+    registered.sort();
+    assert_eq!(listed, registered, "{unknown}");
+    assert!(listed.contains(&"counted"), "{unknown}");
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2, "only the fitting calls ran");
 }
 
@@ -889,4 +895,308 @@ async fn an_interrupt_starts_no_call_still_waiting_for_a_slot_in_a_parallel_run(
         let waiting = outcomes.last().expect("one outcome per call");
         assert_eq!(waiting.content, crate::agent::tool_batch::NOT_PERFORMED, "round {round}");
     }
+}
+
+#[test]
+fn an_unknown_tool_is_refused_with_the_sorted_names_of_the_tools_on_one_line() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["read", "edit", "bash"], "unknown tool: foo; available tools: bash, edit, read"),
+        (&["only"], "unknown tool: foo; available tools: only"),
+        (&[], "unknown tool: foo; no tools are available"),
+    ];
+    for (names, expected) in cases {
+        let available = names.iter().map(|name| name.to_string());
+        assert_eq!(crate::agent::tool_batch::unknown_tool("foo", available), *expected);
+    }
+}
+
+const TOOL_NAP: Duration = Duration::from_millis(10);
+
+struct Naps {
+    name: &'static str,
+    read_only: bool,
+    steers: Option<mpsc::UnboundedSender<AgentCommand>>,
+}
+
+#[async_trait::async_trait]
+impl crate::agent::Tool for Naps {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn description(&self) -> &str {
+        "naps, after queueing a message from the user if it steers"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {}})
+    }
+    fn read_only(&self) -> bool {
+        self.read_only
+    }
+    async fn execute(
+        &self,
+        _args: serde_json::Value,
+        _ctx: &crate::agent::ToolContext,
+    ) -> Result<crate::agent::ToolOutput, crate::agent::ToolError> {
+        if let Some(commands) = &self.steers {
+            let _ = commands.send(AgentCommand::UserMessage("change of plan".into()));
+        }
+        tokio::time::sleep(TOOL_NAP).await;
+        Ok(crate::agent::ToolOutput::text("napped"))
+    }
+}
+
+fn nap_call(id: &str, name: &str) -> ToolUse {
+    ToolUse { id: id.into(), name: name.into(), arguments: serde_json::json!({}) }
+}
+
+fn results_in(message: &Message) -> Vec<(String, String)> {
+    let Message::User(user) = message else { return Vec::new() };
+    user.parts
+        .iter()
+        .filter_map(|part| match part {
+            UserPart::Result { call_id, text, .. } => Some((call_id.clone(), text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_arrives_mid_batch_skips_the_calls_not_yet_started_and_follows_their_results(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut fx, runs) = counted_fixture(dir.path());
+    let steers = fx.cmd_tx.clone();
+    fx.config.tools.insert(Arc::new(Naps { name: "steers", read_only: false, steers }));
+    let replies = Replies::of([
+        vec![
+            ScriptItem::Call(nap_call("s1", "steers")),
+            ScriptItem::Call(nap_call("s2", "steers")),
+            ScriptItem::Call(counted_call("c1", serde_json::json!({"path": "a"}))),
+        ],
+        vec![ScriptItem::Text("OUTCOME done".into())],
+    ]);
+    fx.backend = replies.clone();
+    fx.holding(&[said("go")]);
+
+    assert!(fx.session().run_turn().await.is_ok(), "the event channel is open");
+
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0, "the unstarted call never ran");
+    let requests = replies.taken();
+    assert_eq!(requests.len(), 2);
+    let sent = &requests[1].messages;
+    let results = results_in(&sent[sent.len() - 2]);
+    let ids: Vec<&str> = results.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["s1", "s2", "c1"], "every call keeps its result, in order");
+    assert_eq!(results[0].1, "napped", "the call already finished keeps its result");
+    let skipped = crate::agent::tool_batch::SKIPPED_FOR_A_NEW_MESSAGE;
+    for (id, text) in &results[1..] {
+        assert!(text.ends_with(skipped), "{id}: {text}");
+    }
+    assert_eq!(text_of(&sent[sent.len() - 1]), "change of plan", "the message follows the results");
+    assert!(fx.state.pending_user.is_empty());
+    let events = drained_events(&mut fx);
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::SteeringInjected)), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::LoopGuard { .. })), "{events:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_arrives_during_a_parallel_run_starts_no_call_still_waiting_for_a_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut fx, runs) = counted_fixture(dir.path());
+    let steers = fx.cmd_tx.clone();
+    fx.config.tools.insert(Arc::new(Naps { name: "steers", read_only: true, steers }));
+    fx.config.tools.insert(Arc::new(Naps { name: "naps", read_only: true, steers: None }));
+    let mut calls = vec![nap_call("s0", "steers")];
+    calls.extend(
+        (1..crate::agent::DISPATCH_MAX_CONCURRENCY).map(|i| nap_call(&format!("n{i}"), "naps")),
+    );
+    calls.push(counted_call("waiting", serde_json::json!({"path": "a"})));
+    let indices: Vec<usize> = (0..calls.len()).collect();
+
+    let mut interrupted = false;
+    let outcomes = fx
+        .session()
+        .run_parallel(&calls, &indices, &mut interrupted)
+        .await
+        .unwrap_or_else(|_| panic!("the event channel stays open"));
+
+    assert!(!interrupted);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0, "the waiting call never ran");
+    let (running, waiting) = outcomes.split_at(crate::agent::DISPATCH_MAX_CONCURRENCY);
+    assert!(running.iter().all(|o| o.content == "napped"), "the started calls finish: {running:?}");
+    assert_eq!(waiting[0].content, crate::agent::tool_batch::SKIPPED_FOR_A_NEW_MESSAGE);
+    assert_eq!(fx.state.pending_user, ["change of plan"], "the batch leaves the message queued");
+}
+
+struct SetupFails {
+    failures: std::sync::atomic::AtomicUsize,
+    inner: Arc<Replies>,
+}
+
+#[async_trait::async_trait]
+impl CompletionBackend for SetupFails {
+    async fn stream(&self, request: Request<'_>) -> Result<BackendStream, BackendError> {
+        let left = self.failures.load(std::sync::atomic::Ordering::SeqCst);
+        if left == 0 {
+            return self.inner.stream(request).await;
+        }
+        self.failures.store(left - 1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.seen.lock().expect("no panic holds this lock").push(SeenRequest {
+            system: request.system.to_string(),
+            tools: request.tools.to_vec(),
+            messages: request.messages.to_vec(),
+        });
+        let cause = retry::Cause::Transient { retry_after: None };
+        Err(BackendError::completion("502 Bad Gateway", cause))
+    }
+
+    fn model_name(&self) -> &str {
+        "replies"
+    }
+}
+
+fn transient_failure() -> ScriptItem {
+    let cause = retry::Cause::Transient { retry_after: None };
+    ScriptItem::Fail(BackendError::completion("502 Bad Gateway", cause))
+}
+
+fn failing_once(
+    at_setup: bool,
+    then: Vec<ScriptItem>,
+) -> (Arc<dyn CompletionBackend>, Arc<Replies>) {
+    if at_setup {
+        let inner = Replies::of([then]);
+        let failures = std::sync::atomic::AtomicUsize::new(1);
+        (Arc::new(SetupFails { failures, inner: inner.clone() }), inner)
+    } else {
+        let replies = Replies::of([vec![transient_failure()], then]);
+        (replies.clone(), replies)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_queued_while_a_request_waits_to_retry_goes_at_the_end_of_the_retried_request() {
+    for at_setup in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fx = SessionFixture::new(dir.path());
+        fx.config.retry_delay_cap = Some(Duration::from_millis(10));
+        let (backend, replies) = failing_once(at_setup, vec![ScriptItem::Text("ok".into())]);
+        fx.backend = backend;
+        fx.holding(&[said("go")]);
+        fx.cmd_tx.as_ref().unwrap().send(AgentCommand::UserMessage("also this".into())).unwrap();
+
+        assert!(fx.session().run_turn().await.is_ok(), "the event channel is open");
+
+        let requests = replies.taken();
+        assert_eq!(requests.len(), 2, "at setup {at_setup}");
+        let (first, retried) = (&requests[0].messages, &requests[1].messages);
+        assert_eq!(texts(first), ["go"], "at setup {at_setup}");
+        assert_eq!(&retried[..first.len()], &first[..], "at setup {at_setup}: the prefix holds");
+        assert_eq!(texts(&retried[first.len()..]), ["also this"], "at setup {at_setup}");
+        assert!(fx.state.pending_user.is_empty(), "at setup {at_setup}");
+        let events = drained_events(&mut fx);
+        let injected = events.iter().filter(|e| matches!(e, AgentEvent::SteeringInjected)).count();
+        assert_eq!(injected, 1, "at setup {at_setup}: {events:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_during_a_retry_wait_stops_the_turn_without_sending_again() {
+    for at_setup in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fx = SessionFixture::new(dir.path());
+        let (backend, replies) = failing_once(at_setup, vec![ScriptItem::Text("unused".into())]);
+        fx.backend = backend;
+        fx.holding(&[said("go")]);
+        let interrupt = fx.cmd_tx.clone().expect("the fixture holds the sender");
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = interrupt.send(AgentCommand::Interrupt);
+        });
+
+        assert!(fx.session().run_turn().await.is_ok(), "the event channel is open");
+
+        assert_eq!(replies.taken().len(), 1, "at setup {at_setup}: no request after the stop");
+        assert_eq!(fx.state.history.halted(), Some(Halt::Stopped), "at setup {at_setup}");
+        let events = drained_events(&mut fx);
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Retrying { .. })), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Interrupted)), "{events:?}");
+    }
+}
+
+struct Paged {
+    seen: Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+#[derive(serde::Deserialize)]
+struct PagedArgs {
+    limit: u64,
+}
+
+#[async_trait::async_trait]
+impl crate::agent::Tool for Paged {
+    fn name(&self) -> &str {
+        "paged"
+    }
+    fn description(&self) -> &str {
+        "reads an integer limit"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {"limit": {"type": "integer"}},
+            "required": ["limit"]
+        })
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    async fn execute(
+        &self,
+        args: serde_json::Value,
+        _ctx: &crate::agent::ToolContext,
+    ) -> Result<crate::agent::ToolOutput, crate::agent::ToolError> {
+        let args: PagedArgs = crate::agent::tools::arguments(args)?;
+        self.seen.lock().expect("no panic holds this lock").push(args.limit);
+        Ok(crate::agent::ToolOutput::text("paged"))
+    }
+}
+
+#[tokio::test]
+async fn a_whole_float_for_an_integer_parameter_runs_the_tool_and_a_fraction_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fx = SessionFixture::new(dir.path());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fx.config.tools.insert(Arc::new(Paged { seen: seen.clone() }));
+    let paged = |limit: serde_json::Value| ToolUse {
+        id: "p1".into(),
+        name: "paged".into(),
+        arguments: serde_json::json!({"limit": limit}),
+    };
+    let cases = [
+        (serde_json::json!(30.0), Ok("paged")),
+        (serde_json::json!(30), Ok("paged")),
+        (serde_json::json!(30.5), Err("/limit must be an integer, not a number")),
+    ];
+    for (limit, expected) in cases {
+        let call = paged(limit.clone());
+        let mut interrupted = false;
+        let solo = fx.session().run_one_tool(&call, &mut interrupted).await;
+        let solo = solo.unwrap_or_else(|_| panic!("the event channel stays open"));
+        let pair = [call.clone(), call];
+        let parallel = fx
+            .session()
+            .run_parallel(&pair, &[0, 1], &mut interrupted)
+            .await
+            .unwrap_or_else(|_| panic!("the event channel stays open"));
+        for outcome in [&solo, &parallel[0], &parallel[1]] {
+            match expected {
+                Ok(content) => assert_eq!(outcome.content, content, "{limit}"),
+                Err(fragment) => {
+                    assert!(outcome.is_error && outcome.content.contains(fragment), "{limit}")
+                }
+            }
+        }
+    }
+    assert_eq!(*seen.lock().unwrap(), [30, 30, 30, 30, 30, 30]);
 }

@@ -378,11 +378,12 @@ fn an_in_place_summary_is_the_history_cut_short_plus_one_framed_instruction() {
 }
 
 #[test]
-fn an_overflow_asks_apart_with_the_history_flattened_and_tool_results_cut_to_2000_chars() {
+fn an_overflow_asks_apart_with_the_history_flattened_and_tool_results_cut_to_head_and_tail() {
+    let (head, tail) = ("h".repeat(1_000), "t".repeat(1_000));
     let messages = arcs(vec![
         user("look"),
         call("a", "src/a.rs"),
-        result_of("a", "y".repeat(2_500), false),
+        result_of("a", format!("{head}{}{tail}", "y".repeat(500)), false),
         answer("seen"),
         user("next"),
     ]);
@@ -390,8 +391,7 @@ fn an_overflow_asks_apart_with_the_history_flattened_and_tool_results_cut_to_200
     let Ask::Separate { system, prompt, .. } = &summary.ask else { panic!("apart") };
     assert_eq!(*system, SYSTEM);
     assert!(prompt.starts_with("<conversation>\n[User]: look\n\n[Assistant tool call]: read("));
-    assert!(prompt
-        .contains(&format!("[Tool result]: {}\n[500 more characters cut]", "y".repeat(2_000))));
+    assert!(prompt.contains(&format!("[Tool result]: {head}\n[500 characters cut]\n{tail}\n")));
     assert!(!prompt.contains("<previous-summary>"));
     assert!(!prompt.contains("[User]: next"), "the newest message is kept, not summarized");
     let flat = flattened(&arcs(vec![Message::note("n"), result_of("b", "boom".into(), true)]));

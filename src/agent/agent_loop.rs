@@ -35,19 +35,23 @@ pub(super) async fn agent_loop(
         if commands.is_closed() && !state.pending_user.is_empty() {
             break;
         }
-        let text = match state.pending_user.pop_front() {
+        let command = match state.pending_user.pop_front() {
             Some(text) => {
                 let _ = events.send(AgentEvent::SteeringInjected);
-                text
+                AgentCommand::UserMessage(text)
             }
             None => match commands.recv().await {
-                Some(AgentCommand::UserMessage(text)) => text,
-                Some(AgentCommand::Interrupt) => continue,
+                Some(command) => command,
                 None => break,
             },
         };
         let mut session = state.session(&backend, &config, &events, &mut commands);
-        if session.handle_user_message(text).await.is_err() {
+        let ran = match command {
+            AgentCommand::UserMessage(text) => session.handle_user_message(text).await,
+            AgentCommand::Continue => session.continue_turn().await,
+            AgentCommand::Interrupt => Ok(()),
+        };
+        if ran.is_err() {
             break;
         }
     }
@@ -158,6 +162,12 @@ impl Session<'_> {
         self.run_turn().await
     }
 
+    async fn continue_turn(&mut self) -> Result<(), Closed> {
+        self.state.compactor.turn_started();
+        self.save()?;
+        self.run_turn().await
+    }
+
     pub(super) fn spec(&self) -> Limits {
         let key = self.backend.window_key();
         let window = self.state.learned.window(&key, self.config.stated_windows.get(&key));
@@ -175,6 +185,7 @@ impl Session<'_> {
                 self.state.pending_user.push_back(text);
                 Ok(false)
             }
+            AgentCommand::Continue => Ok(false),
             AgentCommand::Interrupt => Ok(true),
         }
     }

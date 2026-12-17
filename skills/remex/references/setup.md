@@ -17,6 +17,8 @@ Follow these steps when your user asks you to install, set up, or configure Reme
    ```
 
    Put in the URL, variable, and model id your user names, under a short provider name. If they name no model, ask which one; the gateway's `/models` lists the ids. The gateway must serve the Responses API; see [Providers and gateways](configuration.md#providers-and-gateways).
+
+   Wingmen send their task, the files they read, and tool output to this provider. Ask your user once whether it may receive their code and logs, and keep the answer in your own memory, so you do not ask again per task.
 3. **Key.** Never ask for, read, print, or write a key's value, and never put one in the config. If `remex status` shows the api key as `not found`, tell your user which variable to set and where; see [Set a key](#set-a-key).
 4. **Rex.** If `rex` is not found, ask your user to install the Rex app; see [Run the lead in Rex](#run-the-lead-in-rex). Otherwise run `rex skill setup`.
 5. **Rex config.** Run `rex config check`; its report names the config file, `$REX_CONFIG` or `~/.config/rex/init.lua`. Append each of these lines that the file lacks, and leave every other line alone:

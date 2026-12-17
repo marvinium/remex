@@ -11,7 +11,7 @@ use crate::agent::responses::decode::Decoder;
 use crate::agent::responses::encode::{self, Wire};
 use crate::agent::responses::failure;
 use crate::agent::responses::reply::{Event, Fold};
-use crate::agent::responses::sse::SseParser;
+use crate::agent::responses::sse::{Oversized, SseParser, FRAME_CAP};
 use crate::agent::retry::Cause;
 
 const TAG: &str = "openai.raw";
@@ -24,7 +24,9 @@ const FAILED_BODY_CAP: usize = 64 * 1024;
 const EMPTY_HISTORY: &str = "message history is empty";
 const NOT_AN_EVENT_STREAM: &str = "the provider answered with a content type other than ";
 const NO_CONTENT_TYPE: &str = "no content type";
-const SILENT_FOR: &str = "the stream stalled: nothing arrived for ";
+const SILENT_FOR: &str = "the stream stalled: no data arrived for ";
+const OVERSIZED: &str = "the stream sent a line or event larger than ";
+const BYTES: &str = " bytes";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OpenAiPreset {
@@ -55,6 +57,7 @@ pub(crate) struct OpenAiBackend {
     cache_key: Option<String>,
     tool_calls_off: bool,
     idle: Duration,
+    frame_cap: usize,
 }
 
 impl OpenAiBackend {
@@ -74,6 +77,7 @@ impl OpenAiBackend {
             cache_key: None,
             tool_calls_off: false,
             idle: STREAM_IDLE_TIMEOUT,
+            frame_cap: FRAME_CAP,
         }
     }
 
@@ -85,6 +89,12 @@ impl OpenAiBackend {
     #[cfg(test)]
     fn idle_for(mut self, idle: Duration) -> Self {
         self.idle = idle;
+        self
+    }
+
+    #[cfg(test)]
+    fn frames_capped_at(mut self, cap: usize) -> Self {
+        self.frame_cap = cap;
         self
     }
 }
@@ -112,10 +122,11 @@ impl CompletionBackend for OpenAiBackend {
         crate::dbglog!(TAG, "POST {RESPONSES_PATH} model={}", self.model_name);
         let source = Source {
             wire: Phase::Unsent(post),
-            frames: SseParser::default(),
+            frames: SseParser::capped_at(self.frame_cap),
             decoder: Decoder::new(TAG),
             queue: VecDeque::new(),
             idle: self.idle,
+            quiet_until: tokio::time::Instant::now() + self.idle,
         };
         let events = futures::stream::unfold(source, Source::next);
         let reply = Fold::new(&self.model_name, TAG);
@@ -151,6 +162,7 @@ struct Source {
     decoder: Decoder,
     queue: VecDeque<Event>,
     idle: Duration,
+    quiet_until: tokio::time::Instant,
 }
 
 impl Source {
@@ -162,14 +174,26 @@ impl Source {
             self.wire = match std::mem::replace(&mut self.wire, Phase::Closed) {
                 Phase::Closed => return None,
                 Phase::Unsent(post) => match tokio::time::timeout(self.idle, opened(post)).await {
-                    Ok(Ok(response)) => Phase::Reading(response),
+                    Ok(Ok(response)) => {
+                        self.quiet_until = tokio::time::Instant::now() + self.idle;
+                        Phase::Reading(response)
+                    }
                     Ok(Err(err)) => return Some((Event::Failed(err), self)),
                     Err(_) => return Some((Event::Failed(silent(self.idle)), self)),
                 },
                 Phase::Reading(mut response) => {
-                    match tokio::time::timeout(self.idle, response.chunk()).await {
+                    match tokio::time::timeout_at(self.quiet_until, response.chunk()).await {
                         Ok(Ok(Some(chunk))) => {
-                            for payload in self.frames.push(&chunk) {
+                            let payloads = match self.frames.push(&chunk) {
+                                Ok(payloads) => payloads,
+                                Err(oversized) => {
+                                    return Some((Event::Failed(too_large(oversized)), self));
+                                }
+                            };
+                            if !payloads.is_empty() {
+                                self.quiet_until = tokio::time::Instant::now() + self.idle;
+                            }
+                            for payload in payloads {
                                 self.queue.extend(self.decoder.decode(&payload));
                             }
                             Phase::Reading(response)
@@ -215,6 +239,10 @@ fn silent(idle: Duration) -> BackendError {
     BackendError::completion(format!("{SILENT_FOR}{idle:?}"), Cause::Timeout)
 }
 
+fn too_large(oversized: Oversized) -> BackendError {
+    BackendError::completion(format!("{OVERSIZED}{}{BYTES}", oversized.cap), Cause::Connect)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +258,14 @@ mod tests {
         r#"data: {"type":"response.output_text.delta","output_index":0,"delta":"par"}"#,
         "\n\n",
     );
+
+    const COMPLETED_SSE: &str = concat!(
+        r#"data: {"type":"response.completed","response":{"status":"completed","output":[]}}"#,
+        "\n\n",
+    );
+
+    const SSE_HEADERS: &[u8] =
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
 
     fn request<'a>(
         system: &'a str,
@@ -455,14 +491,59 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_comment_line_resets_the_idle_timer_and_yields_nothing() {
-        let endpoint = test_endpoints::trickles_sse_keepalives(Duration::from_millis(150), 4);
+    async fn keepalives_alone_do_not_reset_the_idle_timer_so_a_dead_upstream_times_out() {
+        let endpoint = test_endpoints::trickles_sse_keepalives(Duration::from_millis(100), 12);
         let backend = pointed_at(endpoint, HttpTimeouts::default()).idle_for(IDLE);
+        let started = Instant::now();
+        let (live, ended) = drain_live(&backend).await;
+        let err = ended.expect_err("keepalives are no answer");
+        assert_eq!(err.cause(), Cause::Timeout);
+        assert_eq!(err.to_string(), format!("completion request failed: {SILENT_FOR}{IDLE:?}"));
+        assert!(started.elapsed() < Duration::from_millis(1200), "the idle timer bounds it");
+        assert!(live.is_empty(), "{live:?}");
+    }
+
+    fn trickles_sse_text(gap: Duration, beats: usize) -> String {
+        use std::io::{Read, Write};
+        let (listener, url) = test_endpoints::loopback();
+        std::thread::spawn(move || {
+            let Some(Ok(mut stream)) = listener.incoming().next() else { return };
+            test_endpoints::read_head(&mut stream);
+            let _ = stream.write_all(SSE_HEADERS);
+            for _ in 0..beats {
+                std::thread::sleep(gap);
+                let _ = stream.write_all(TEXT_THEN_NOTHING_SSE.as_bytes());
+            }
+            let _ = stream.write_all(COMPLETED_SSE.as_bytes());
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            let _ = stream.read_to_end(&mut Vec::new());
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_data_frame_resets_the_idle_timer_so_a_slow_but_live_answer_completes() {
+        let backend =
+            pointed_at(trickles_sse_text(Duration::from_millis(100), 6), HttpTimeouts::default())
+                .idle_for(IDLE);
         let started = Instant::now();
         let (live, ended) = drain_live(&backend).await;
         assert!(ended.is_ok(), "a gap timeout must not cut a slow but live answer: {ended:?}");
         assert!(started.elapsed() > Duration::from_millis(500), "the trickle outlasts {IDLE:?}");
-        assert_eq!(live, vec![Live::Progress { bytes: 0 }], "only the terminal event is read");
+        let texts = live.iter().filter(|item| **item == Live::Text("par".into())).count();
+        assert_eq!(texts, 6, "{live:?}");
+    }
+
+    #[tokio::test]
+    async fn a_line_past_the_frame_cap_fails_the_stream_as_a_broken_connection() {
+        let backend =
+            pointed_at(test_endpoints::answers_with_sse(TEXT_THEN_NOTHING_SSE), impatient())
+                .frames_capped_at(16);
+        let (live, ended) = drain_live(&backend).await;
+        assert!(live.is_empty(), "{live:?}");
+        let err = ended.expect_err("an oversized line is no turn");
+        assert_eq!(err.cause(), Cause::Connect);
+        assert_eq!(err.to_string(), format!("completion request failed: {OVERSIZED}16{BYTES}"));
     }
 
     #[tokio::test]

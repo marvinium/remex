@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::time::Instant;
@@ -159,7 +160,7 @@ impl Session<'_> {
                     tools: &tool_defs,
                     max_output_tokens,
                 };
-                let open = self.open_stream(backend.as_ref(), request, &mut chain).await;
+                let open = self.open_once(backend.as_ref(), request, &mut chain).await;
                 let (what, err, evidence) = match open? {
                     Opened::Stream(stream) => match self.read_stream(stream).await? {
                         ReadResult::Finished { turn, interrupted } => {
@@ -186,6 +187,7 @@ impl Session<'_> {
                 if !handled {
                     return Ok(());
                 }
+                self.inject_steering()?;
             };
             let (turn, interrupted_stream) = read;
             let tool_uses = turn.tool_uses();
@@ -334,20 +336,34 @@ impl Session<'_> {
         chain: &mut retry::Chain,
     ) -> Result<Opened, Closed> {
         loop {
-            let Some(opened) = self.race_interrupt(backend.stream(request)).await? else {
-                return Ok(Opened::Interrupted);
+            let (err, evidence) = match self.open_once(backend, request, chain).await? {
+                Opened::Failed(err, evidence) => (err, evidence),
+                opened => return Ok(opened),
             };
-            let err = match opened {
-                Ok(stream) => return Ok(Opened::Stream(stream)),
-                Err(err) => err,
-            };
-            let now = Instant::now().into_std();
-            let evidence = chain.record(err.cause(), 0, Duration::ZERO, now);
             let retry::Decision::RetryRequest { delay } = retry::decide(&evidence) else {
                 return Ok(Opened::Failed(err, evidence));
             };
             if !self.retry_after(STREAM_SETUP, &evidence, delay, &err, chain).await? {
                 return Ok(Opened::Interrupted);
+            }
+        }
+    }
+
+    async fn open_once(
+        &mut self,
+        backend: &dyn CompletionBackend,
+        request: Request<'_>,
+        chain: &mut retry::Chain,
+    ) -> Result<Opened, Closed> {
+        let Some(opened) = self.race_interrupt(backend.stream(request)).await? else {
+            return Ok(Opened::Interrupted);
+        };
+        match opened {
+            Ok(stream) => Ok(Opened::Stream(stream)),
+            Err(err) => {
+                let now = Instant::now().into_std();
+                let evidence = chain.record(err.cause(), 0, Duration::ZERO, now);
+                Ok(Opened::Failed(err, evidence))
             }
         }
     }
@@ -383,6 +399,14 @@ impl Session<'_> {
         &mut self,
         fut: F,
     ) -> Result<Option<F::Output>, Closed> {
+        self.race_noting_steers(fut, &AtomicBool::new(false)).await
+    }
+
+    pub(super) async fn race_noting_steers<F: std::future::Future>(
+        &mut self,
+        fut: F,
+        steered: &AtomicBool,
+    ) -> Result<Option<F::Output>, Closed> {
         tokio::pin!(fut);
         let mut commands_open = true;
         loop {
@@ -393,6 +417,9 @@ impl Session<'_> {
                     Some(cmd) => {
                         if self.interrupts(cmd)? {
                             return Ok(None);
+                        }
+                        if !self.state.pending_user.is_empty() {
+                            steered.store(true, Ordering::SeqCst);
                         }
                     }
                 },
@@ -614,6 +641,10 @@ impl Session<'_> {
         if !steer {
             return Ok(());
         }
+        self.inject_steering()
+    }
+
+    fn inject_steering(&mut self) -> Result<(), Closed> {
         let steered: Vec<String> = self.state.pending_user.drain(..).collect();
         if !steered.is_empty() {
             for text in steered {

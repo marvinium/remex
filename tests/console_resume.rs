@@ -110,6 +110,80 @@ fn a_session_ended_by_a_signal_keeps_its_resume_record() {
     }
 }
 
+const STARTED: &str = "started";
+
+fn hanging_script() -> String {
+    let command = format!("echo go > {STARTED}; exec sleep 600");
+    let call = serde_json::json!({
+        "type": "tool_use", "id": "hang", "name": "shell", "arguments": {"command": command}
+    });
+    format!(
+        r#"{{"model":"scripted-test","responses":[{{"items":[{call},{{"type":"stop","reason":"tool_use"}}]}}]}}"#
+    )
+}
+
+fn ended_mid_command_by(signal: &str, home: &std::path::Path) -> (String, String) {
+    let mut first = Launch::new(home, &["hang"]).script(&hanging_script()).spawn();
+    let started = home.join(STARTED);
+    let deadline = std::time::Instant::now() + pty::DEADLINE;
+    while !started.exists() {
+        assert!(std::time::Instant::now() < deadline, "{signal}: the command never started");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let killed = std::process::Command::new("kill").args([signal, &first.pid()]).status();
+    assert!(killed.is_ok_and(|status| status.success()), "{signal}");
+    assert_ne!(first.wait_for_exit(), 0, "{signal}");
+    std::fs::remove_file(&started).expect("remove the start marker");
+    saved_session(home)
+}
+
+fn saved_session(home: &std::path::Path) -> (String, String) {
+    let files: Vec<std::path::PathBuf> = std::fs::read_dir(home.join("data/remex/sessions"))
+        .unwrap()
+        .flat_map(|dir| std::fs::read_dir(dir.unwrap().path()).unwrap())
+        .map(|file| file.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let id = files[0].file_stem().unwrap().to_string_lossy().into_owned();
+    (id, std::fs::read_to_string(&files[0]).unwrap())
+}
+
+#[test]
+fn a_turn_cut_off_by_sigterm_or_sighup_continues_on_resume_and_its_command_is_not_run_again() {
+    for signal in ["-TERM", "-HUP"] {
+        let home = tempfile::tempdir().expect("create home");
+        let (id, saved) = ended_mid_command_by(signal, home.path());
+        assert!(!saved.contains("<remex:stopped>"), "{signal}: no stop is recorded: {saved}");
+        let mut resumed =
+            Launch::new(home.path(), &["--resume", &id]).script(&later_script()).spawn();
+        let text = resumed.wait_for("the continued turn", |t| count(t, DONE) == 1);
+        assert!(text.contains("more done"), "{signal}: {text:?}");
+        assert!(text.find(WORKING) < text.find(DONE), "{signal}: {text:?}");
+        assert!(!text.contains(IDLE), "{signal}: it never reports idle first: {text:?}");
+        resumed.send(CTRL_D);
+        assert_eq!(resumed.wait_for_exit(), 0, "{signal}");
+        assert!(!home.path().join(STARTED).exists(), "{signal}: the cut-off command is not rerun");
+        let (_, saved) = saved_session(home.path());
+        assert!(saved.contains("<remex:resumed>"), "{signal}: {saved}");
+        assert!(saved.contains("the session ended before this call finished"), "{signal}: {saved}");
+    }
+}
+
+#[test]
+fn a_turn_stopped_by_sigint_resumes_idle_and_does_not_continue() {
+    let home = tempfile::tempdir().expect("create home");
+    let (id, saved) = ended_mid_command_by("-INT", home.path());
+    assert!(saved.contains("<remex:stopped>"), "{saved}");
+    let mut resumed = Launch::new(home.path(), &["--resume", &id]).script(&later_script()).spawn();
+    let text = resumed.wait_for("the idle report", |t| t.contains(IDLE));
+    assert!(!text.contains(WORKING), "{text:?}");
+    resumed.send(CTRL_D);
+    assert_eq!(resumed.wait_for_exit(), 0);
+    let (_, saved) = saved_session(home.path());
+    assert!(!saved.contains("<remex:resumed>"), "{saved}");
+    assert!(!home.path().join(STARTED).exists(), "the stopped command is not rerun");
+}
+
 #[test]
 fn without_a_valid_token_nothing_is_reported_but_the_exit_line_still_names_the_resume() {
     for token in [None, Some("short")] {

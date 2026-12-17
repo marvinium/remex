@@ -427,7 +427,8 @@ async fn a_resumed_session_sends_the_live_conversation_byte_for_byte_under_the_s
     commands.shut_down().await;
 
     let id = captured.lock().unwrap()[0].cache_key.clone().expect("the session id keys the cache");
-    let reopened = remex::agent::resume(&sessions, &id).unwrap();
+    let (reopened, cut_off) = remex::agent::resume(&sessions, &id).unwrap();
+    assert!(!cut_off, "both turns ended, so nothing carries on");
     let mut resumed = config(vec![echo_tool()], project.path());
     resumed.conversation = reopened.history;
     resumed.log = Some(reopened.log);

@@ -35,8 +35,7 @@ const RATE_LIMIT_PHRASES: &[&str] = &["rate limit"];
 
 const RETRY_AFTER: &str = "retry-after";
 const BODY_WAIT_MARKER: &str = "try again in";
-const MILLIS_UNIT: &str = "ms";
-const SECONDS_UNIT: &str = "s";
+const WAIT_UNITS: &[(&str, f64)] = &[("h", 3600.0), ("m", 60.0), ("s", 1.0), ("ms", 0.001)];
 
 const STATUS_KEYS: &[&str] = &["status_code", "status", "code"];
 const STATUS_RANGE: RangeInclusive<u64> = 100..=599;
@@ -54,6 +53,7 @@ const BAD_REQUEST: u16 = 400;
 const ROOT_CODE_KEYS: &[&str] = &["code"];
 
 const EMPTY_BODY: &str = "empty body";
+const ENDED_AS: &str = "the response ended as ";
 
 const HTML_PREFIXES: &[&str] = &["<!doctype html", "<html"];
 const TITLE_OPEN: &str = "<title";
@@ -101,6 +101,19 @@ pub(crate) fn from_stream_payload(payload: &Value) -> BackendError {
     let cause = payload_cause(payload, &told);
     let summary = summary_of(payload).unwrap_or(text);
     completion(summary.clone(), cause, summary)
+}
+
+pub(crate) fn from_ended_response(payload: &Value, status: &str) -> BackendError {
+    if summary_of(payload).is_some() {
+        return from_stream_payload(payload);
+    }
+    let told = error_object(payload).map(|(error, _)| error.to_string()).unwrap_or_default();
+    let cause = payload_cause(payload, &told);
+    let msg = match error_code(payload) {
+        Some(code) => format!("{ENDED_AS}{status}: {code}"),
+        None => format!("{ENDED_AS}{status}"),
+    };
+    completion(msg.clone(), cause, msg)
 }
 
 pub(crate) fn from_unstreamed(stated: String, body: &str) -> BackendError {
@@ -320,14 +333,19 @@ fn hinted_wait(body: &str) -> Option<Duration> {
 }
 
 fn wait_in(text: &str) -> Option<Duration> {
-    let end = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
-    let amount: f64 = text[..end].parse().ok()?;
-    let unit = text[end..].trim_start();
-    let unit_end = unit.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(unit.len());
-    match &unit[..unit_end] {
-        MILLIS_UNIT => seconds(amount / 1000.0),
-        SECONDS_UNIT => seconds(amount),
-        _ => None,
+    let mut rest = text;
+    let mut total = 0.0;
+    loop {
+        let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+        let amount: f64 = rest[..end].parse().ok()?;
+        let unit = rest[end..].trim_start();
+        let unit_end = unit.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(unit.len());
+        let (_, scale) = WAIT_UNITS.iter().find(|(name, _)| *name == &unit[..unit_end])?;
+        total += amount * scale;
+        rest = &unit[unit_end..];
+        if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+            return seconds(total);
+        }
     }
 }
 
@@ -978,6 +996,27 @@ mod tests {
         for (name, headers, body, want) in table {
             let got = retry_wait(&headers, body, now());
             assert_eq!(got, want.map(Duration::from_millis), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_go_style_wait_hint_adds_up_its_hours_minutes_seconds_and_milliseconds() {
+        let table = [
+            ("try again in 6m0s", Some(360_000)),
+            ("Please try again in 1h2m3.5s.", Some(3_723_500)),
+            ("try again in 2m", Some(120_000)),
+            ("try again in 500ms", Some(500)),
+            ("Rate limited. Try again in 1m30s, then slow down.", Some(90_000)),
+            ("try again in 1.5s.", Some(1_500)),
+            ("try again in 2 s", Some(2_000)),
+            ("try again in 6m 0s", Some(360_000)),
+            ("try again in 1m2x", None),
+            ("try again in 2 minutes", None),
+            ("try again in 1h.", Some(3_600_000)),
+            ("try again in m", None),
+        ];
+        for (body, want) in table {
+            assert_eq!(hinted_wait(body), want.map(Duration::from_millis), "{body}");
         }
     }
 
