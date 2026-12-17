@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+User-agent: Bytespider
+Disallow: /
+
+Sitemap: https://remex.run/sitemap.xml

@@ -1,0 +1,24 @@
+# Remex
+
+> Remex is a small terminal coding agent that works as a wingman. A lead agent plans and verifies; Remex wingmen each take one scoped task, several in parallel, and report back.
+
+Remex is for developers who run a lead agent and want it to hand scoped coding tasks to wingmen. The lead can be Claude Code, Codex, Gemini CLI, or any agent that runs shell commands. If it loads no skills, tell it to read https://remex.run/skill.md.
+
+Install with one line:
+
+```sh
+curl -fsSL https://remex.run/install.sh | sh
+```
+
+This installs Remex and the Remex skill into the skills directory of each agent it finds, or into `~/.agents/skills` when it finds none. With Rex, the terminal multiplexer the lead drives wingmen through, it also runs `rex skill setup`; without Rex, it prints where to get it. Remex then upgrades itself once a day. Then ask the lead to set up Remex: it writes the config for a gateway, adds the Remex lines to the Rex config, and names the API key to set. After that, ask it to use Remex wingmen. The lead knows how from the skill and answers further questions.
+
+## Links
+
+- [The lead's skill](https://remex.run/skill.md): how a lead agent starts, briefs, steers, and collects Remex wingmen through Rex.
+- [Setup](https://remex.run/references/setup.md): install, upgrade, choose a provider, set a key, run the lead in Rex, and resume after a Rex restart.
+- [Configuration](https://remex.run/references/configuration.md): the config file and its keys, AGENTS.md and skills, MCP, and the built-in tools.
+- [Contract details](https://remex.run/references/contract.md): the command line, exit codes, environment variables, console keys, context, and images.
+- [Security and privacy](https://remex.run/references/security.md): what Remex reaches, where data goes, secret redaction, and the OpenShell sandbox.
+- [Troubleshooting](https://remex.run/references/troubleshooting.md): a wingman that exits at once, stuck retries, and the debug log.
+- [Full text](https://remex.run/llms-full.txt): this summary, the lead's skill, and its references in one file.
+- [Source code](https://github.com/marvinium/remex): the Rust repository.
