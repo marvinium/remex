@@ -1,6 +1,6 @@
 [package]
 name = "remex"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "MIT"
 default-run = "remex"
@@ -10,7 +10,7 @@ name = "remex"
 path = "src/main.rs"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "process", "time", "io-util", "signal", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "process", "time", "io-util", "signal"] }
 futures = "0.3"
 async-trait = "0.1"
 thiserror = "2"
@@ -21,10 +21,6 @@ globset = "0.4.19"
 ignore = "0.4"
 imagesize = { version = "0.15.0", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-rmcp = { version = "3.2.0", default-features = false, features = [
-    "client",
-    "transport-child-process",
-] }
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = { version = "0.17.14", default-features = false }

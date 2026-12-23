@@ -16,7 +16,7 @@ This installs Remex and the Remex skill into the skills directory of each agent 
 
 - [The lead's skill](@SITE_URL@/skill.md): how a lead agent starts, briefs, steers, and collects Remex wingmen through Rex.
 - [Setup](@SITE_URL@/references/setup.md): install, upgrade, choose a provider, set a key, run the lead in Rex, and resume after a Rex restart.
-- [Configuration](@SITE_URL@/references/configuration.md): the config file and its keys, AGENTS.md and skills, MCP, and the built-in tools.
+- [Configuration](@SITE_URL@/references/configuration.md): the config file and its keys, AGENTS.md and skills, the built-in tools, and web access.
 - [Contract details](@SITE_URL@/references/contract.md): the command line, exit codes, environment variables, console keys, context, and images.
 - [Security and privacy](@SITE_URL@/references/security.md): what Remex reaches, where data goes, secret redaction, and the OpenShell sandbox.
 - [Troubleshooting](@SITE_URL@/references/troubleshooting.md): a wingman that exits at once, stuck retries, and the debug log.

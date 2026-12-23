@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 
 use crate::agent::openai::{OpenAiPreset, DEEPSEEK_PRESET, OPENAI_PRESET};
 
@@ -133,7 +132,6 @@ pub struct Config {
     pub endpoints: Vec<Endpoint>,
     pub endpoint: Endpoint,
     pub model: Option<String>,
-    pub mcp: McpConfig,
     pub warnings: Vec<String>,
 }
 
@@ -141,24 +139,8 @@ impl Default for Config {
     fn default() -> Self {
         let endpoints = Endpoint::builtins();
         let endpoint = endpoints[0].clone();
-        Self { endpoints, endpoint, model: None, mcp: McpConfig::default(), warnings: Vec::new() }
+        Self { endpoints, endpoint, model: None, warnings: Vec::new() }
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(transparent)]
-pub struct McpConfig {
-    pub servers: BTreeMap<String, McpServerConfig>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct McpServerConfig {
-    pub command: Option<String>,
-    pub args: Vec<String>,
-    pub env: Vec<String>,
-    pub cwd: Option<PathBuf>,
-    pub tools: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -166,7 +148,6 @@ pub struct McpServerConfig {
 struct RawConfig {
     providers: serde_json::Map<String, serde_json::Value>,
     model: Option<String>,
-    mcp_servers: McpConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -195,7 +176,6 @@ impl Config {
         let origin = path.map(|p| p.display().to_string()).unwrap_or_default();
         let mut config = Config {
             endpoints: resolve_endpoints(raw.providers, &origin, &mut warnings),
-            mcp: raw.mcp_servers,
             ..Config::default()
         };
         if let Err(why) = config.apply_model_flag(raw.model.as_deref()) {
@@ -258,33 +238,9 @@ impl Config {
         self.model.clone().or_else(|| self.endpoint.default_model.clone()).unwrap_or_default()
     }
 
-    pub fn validate_mcp(&self) -> Result<(), String> {
-        let mut bad: Vec<String> = Vec::new();
-        for (name, server) in &self.mcp.servers {
-            if let Some(why) = mcp_server_name_defect(name) {
-                bad.push(format!("server name {name:?} {why}"));
-            }
-            if server.command.as_deref().map(str::trim).is_none_or(str::is_empty) {
-                bad.push(format!("server {name:?} has no command"));
-            }
-        }
-        if bad.is_empty() {
-            return Ok(());
-        }
-        Err(format!(
-            "invalid mcp_servers in config.json (Remex refuses to start rather than skip a server \
-             you configured):\n  {}\nEach entry under mcp_servers needs \"command\": \"<exe>\", \
-             and its name must match [a-z0-9][a-z0-9-]* — mcp_call addresses the server by it.{}",
-            bad.join("\n  "),
-            self.warnings.iter().map(|w| format!("\nalso: {w}")).collect::<String>()
-        ))
-    }
-
     pub fn key_env_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
-        let keys = self.endpoints.iter().filter_map(|e| e.api_key_env.clone());
-        let server_env = self.mcp.servers.values().flat_map(|s| s.env.iter().cloned());
-        for env in keys.chain(server_env) {
+        for env in self.endpoints.iter().filter_map(|e| e.api_key_env.clone()) {
             if !names.contains(&env) {
                 names.push(env);
             }
@@ -337,19 +293,6 @@ fn resolve_endpoints(
     endpoints
 }
 
-fn mcp_server_name_defect(name: &str) -> Option<&'static str> {
-    if name.is_empty() {
-        return Some("is blank");
-    }
-    if !name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()) {
-        return Some("must start with a lowercase letter or a digit");
-    }
-    if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-        return Some("may hold only lowercase letters, digits and '-'");
-    }
-    None
-}
-
 fn read_layer(
     path: &Path,
     warnings: &mut Vec<String>,
@@ -373,21 +316,8 @@ fn read_layer(
     for key in found.unknown {
         warnings.push(format!("unknown key {key:?} in {}", path.display()));
     }
-    let (fatal, dropped): (Vec<_>, Vec<_>) = found
-        .mistyped
-        .into_iter()
-        .partition(|(key, _)| key.split('.').next() == Some(FAIL_CLOSED_SECTION));
-    for (key, why) in dropped {
+    for (key, why) in found.mistyped {
         warnings.push(format!("ignored mistyped key {key:?} in {}: {why}", path.display()));
-    }
-    if !fatal.is_empty() {
-        let lines: Vec<String> = fatal.iter().map(|(key, why)| format!("{key}: {why}")).collect();
-        return Err(format!(
-            "{} has MCP keys of the wrong type (Remex refuses to start rather than run a \
-             server differently from how you wrote it):\n  {}",
-            path.display(),
-            lines.join("\n  ")
-        ));
     }
     Ok(Some(layer))
 }
@@ -502,25 +432,10 @@ fn typed<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Result<()
 
 const STRING: Node = Node::Leaf(typed::<String>);
 const OPT_STRING: Node = Node::Leaf(typed::<Option<String>>);
-const STRINGS: Node = Node::Leaf(typed::<Vec<String>>);
 
 const PROVIDER: Node = Node::Table(&[("base_url", STRING), ("api_key_env", STRING)]);
 
-const SERVER: Node = Node::Table(&[
-    ("command", OPT_STRING),
-    ("args", STRINGS),
-    ("env", STRINGS),
-    ("cwd", Node::Leaf(typed::<Option<PathBuf>>)),
-    ("tools", STRINGS),
-]);
-
-const SURFACE: Node = Node::Table(&[
-    ("providers", Node::Named(&PROVIDER)),
-    ("model", OPT_STRING),
-    ("mcp_servers", Node::Named(&SERVER)),
-]);
-
-const FAIL_CLOSED_SECTION: &str = "mcp_servers";
+const SURFACE: Node = Node::Table(&[("providers", Node::Named(&PROVIDER)), ("model", OPT_STRING)]);
 
 impl Node {
     fn child(&'static self, key: &str) -> Option<&'static Node> {
@@ -567,20 +482,13 @@ mod tests {
             dir.path(),
             "s.json",
             r#"{"providers": {"gw": {"base_url": "https://gw.example.com/v1", "api_key_env": "GW_TOKEN"}},
-               "model": "gw/gpt-5.1",
-               "mcp_servers": {"github": {"command": "npx", "args": ["-y", "@mcp/github"], "env": ["GITHUB_TOKEN"], "cwd": "sub"}}}"#,
+               "model": "gw/gpt-5.1"}"#,
         );
         let c = loaded(&path);
         assert_eq!(c.endpoint.name, "gw");
         assert_eq!(c.endpoint.base_url, "https://gw.example.com/v1");
         assert_eq!(c.endpoint.api_key_env.as_deref(), Some("GW_TOKEN"));
         assert_eq!(c.model(), "gpt-5.1");
-        let server = c.mcp.servers.get("github").expect("the server loads");
-        assert_eq!(server.command.as_deref(), Some("npx"));
-        assert_eq!(server.args, ["-y", "@mcp/github"]);
-        assert_eq!(server.env, ["GITHUB_TOKEN"], "names, never values");
-        assert_eq!(server.cwd, Some(PathBuf::from("sub")));
-        assert!(server.tools.is_empty(), "empty means every advertised tool");
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
     }
 
@@ -593,7 +501,6 @@ mod tests {
         assert_eq!(c.model(), "deepseek-flash");
         assert_eq!(c.endpoint.api_key_env.as_deref(), Some("DEEPSEEK_API_KEY"));
         assert_eq!(c.endpoint.base_url, "https://api.deepseek.com");
-        assert!(c.mcp.servers.is_empty());
         assert!(c.warnings.is_empty());
     }
     #[test]
@@ -609,18 +516,13 @@ mod tests {
             ("a removed section", r#"{"dispatch": {"parallel": false}}"#, "dispatch"),
             (
                 "a typo beside a known section",
-                r#"{"mcp_servers": {"github": {"command": "npx"}}, "nope": []}"#,
+                r#"{"providers": {"gw": {"base_url": "https://gw"}}, "nope": []}"#,
                 "nope",
             ),
             (
-                "a typo inside a server entry",
-                r#"{"mcp_servers": {"github": {"comand": "npx"}}}"#,
-                "mcp_servers.github.comand",
-            ),
-            (
-                "a removed key of a server entry",
-                r#"{"mcp_servers": {"g": {"enabled": false}}}"#,
-                "enabled",
+                "a typo inside a provider entry",
+                r#"{"providers": {"openai": {"bse_url": "https://gw"}}}"#,
+                "providers.openai.bse_url",
             ),
         ];
         for (case, text, named) in cases {
@@ -645,9 +547,7 @@ mod tests {
             dir.path(),
             "full.json",
             r#"{"providers": {"deepseek": {"base_url": "https://x", "api_key_env": "DS"},
-               "local": {"base_url": "http://127.0.0.1:8080/v1"}}, "model": "local/m",
-               "mcp_servers": {"github": {"command": "npx", "args": [], "env": [],
-                 "cwd": ".", "tools": []}}}"#,
+               "local": {"base_url": "http://127.0.0.1:8080/v1"}}, "model": "local/m"}"#,
         );
         let c = loaded(&path);
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
@@ -694,12 +594,12 @@ mod tests {
         let cases: &[(&str, &str, &str)] = &[
             (
                 "a repeated section",
-                "{\"mcp_servers\": {\"a\": {\"command\": \"x\"}},\n \"mcp_servers\": {}}",
-                "\"mcp_servers\"",
+                "{\"providers\": {\"a\": {\"base_url\": \"x\"}},\n \"providers\": {}}",
+                "\"providers\"",
             ),
             (
-                "a repeated server",
-                "{\"mcp_servers\": {\"a\": {\"command\": \"x\"},\n \"a\": {\"command\": \"y\"}}}",
+                "a repeated provider",
+                "{\"providers\": {\"a\": {\"base_url\": \"x\"},\n \"a\": {\"base_url\": \"y\"}}}",
                 "\"a\"",
             ),
             (
@@ -730,24 +630,6 @@ mod tests {
         assert_eq!(loaded(&empty), Config::default());
         assert_eq!(loaded(&dir.path().join("missing.json")), Config::default());
         assert_eq!(Config::load(None).unwrap(), Config::default());
-    }
-
-    #[test]
-    fn a_mistyped_mcp_key_refuses_to_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let cases: &[(&str, &str)] = &[
-            (
-                "mcp_servers.fs.tools",
-                r#"{"mcp_servers": {"fs": {"command": "x", "tools": "read"}}}"#,
-            ),
-            ("mcp_servers", r#"{"mcp_servers": ["fs"]}"#),
-        ];
-        for (i, (key, body)) in cases.iter().enumerate() {
-            let bad = write_file(dir.path(), &format!("p{i}.json"), body);
-            let err = load_error(&bad);
-            assert!(err.contains(key), "{key}: {err}");
-            assert!(err.contains(&bad.display().to_string()), "{key}: {err}");
-        }
     }
 
     #[test]
@@ -1014,76 +896,11 @@ mod tests {
     }
 
     #[test]
-    fn key_env_names_cover_every_provider_and_every_mcp_server_env_once() {
+    fn key_env_names_cover_every_provider_once() {
         let mut c = Config::default();
         c.endpoints.push(Endpoint::new("gw", "https://gw", Some("OPENAI_API_KEY")));
         c.endpoints.push(Endpoint::new("local", "http://127.0.0.1", None));
-        for (name, env) in [("a", ["GH_PAT", "OPENAI_API_KEY"]), ("b", ["GH_PAT", "SENTRY_DSN"])] {
-            let server = McpServerConfig {
-                env: env.map(String::from).to_vec(),
-                ..McpServerConfig::default()
-            };
-            c.mcp.servers.insert(name.to_string(), server);
-        }
-        assert_eq!(
-            c.key_env_names(),
-            ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "GH_PAT", "SENTRY_DSN"]
-        );
-    }
-
-    #[test]
-    fn a_server_without_a_command_fails_startup_and_names_any_unknown_key_beside_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let cases: &[(&str, &str, &str)] = &[
-            (
-                "an unknown key leaves no command",
-                r#"{"mcp_servers": {"github": {"nope": "npx"}}}"#,
-                "nope",
-            ),
-            ("an empty command", r#"{"mcp_servers": {"github": {"command": ""}}}"#, "github"),
-            ("a blank command", r#"{"mcp_servers": {"github": {"command": "   "}}}"#, "github"),
-        ];
-        for (case, text, named) in cases {
-            let path = write_file(dir.path(), "c.json", text);
-            let c = loaded(&path);
-            let err = c.validate_mcp().expect_err(case);
-            assert!(err.contains("github"), "{case}: the message names the server: {err}");
-            assert!(err.contains("mcp_servers"), "{case}: and the section: {err}");
-            assert!(err.contains(named), "{case}: and {named}: {err}");
-        }
-    }
-
-    #[test]
-    fn a_server_name_outside_the_grammar_fails_startup() {
-        let dir = tempfile::tempdir().unwrap();
-        let bad = ["GitHub", "-github", "git hub", "git.hub", "my__server", "my_server", ""];
-        for name in bad {
-            let text = format!(r#"{{"mcp_servers": {{"{name}": {{"command": "npx"}}}}}}"#);
-            let path = write_file(dir.path(), "c.json", &text);
-            let c = loaded(&path);
-            let err = c.validate_mcp().expect_err(name);
-            assert!(err.contains("mcp_servers"), "{name}: {err}");
-            assert!(err.contains(name) || name.is_empty(), "{name}: {err}");
-        }
-        for name in ["github", "g", "server-2", "0"] {
-            let text = format!(r#"{{"mcp_servers": {{"{name}": {{"command": "npx"}}}}}}"#);
-            let path = write_file(dir.path(), "c.json", &text);
-            assert!(loaded(&path).validate_mcp().is_ok(), "{name}");
-        }
-    }
-
-    #[test]
-    fn validate_mcp_lists_every_bad_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write_file(
-            dir.path(),
-            "c.json",
-            r#"{"mcp_servers": {"BAD": {"command": "npx"}, "alsobad": {"tools": ["x"]}}}"#,
-        );
-        let err = loaded(&path).validate_mcp().unwrap_err();
-        assert!(err.contains("BAD"), "{err}");
-        assert!(err.contains("alsobad"), "{err}");
-        assert!(err.contains("refuses to start"), "the house form: {err}");
-        assert!(Config::default().validate_mcp().is_ok(), "an absent section is usable");
+        c.endpoints.push(Endpoint::new("other", "https://other", Some("GW_TOKEN")));
+        assert_eq!(c.key_env_names(), ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "GW_TOKEN"]);
     }
 }

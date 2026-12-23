@@ -1,10 +1,10 @@
 # Configuration
 
-Read this when your user asks to change the provider, model, MCP servers, or project instructions, or a setting has no effect. Remex only reads the config file; your user edits it, or you do when they ask.
+Read this when your user asks to change the provider, model, or project instructions, or a setting has no effect. Remex only reads the config file; your user edits it, or you do when they ask.
 
 ## Location and precedence
 
-Built-in defaults, then `~/.config/remex/config.json`, then command-line flags; later layers win. A project's `.remex/config.json` and `.mcp.json` are never read. The file is strict JSON. A misspelled key is ignored with a warning, which `remex status` shows.
+Built-in defaults, then `~/.config/remex/config.json`, then command-line flags; later layers win. A project's `.remex/config.json` is never read. The file is strict JSON. A misspelled key is ignored with a warning, which `remex status` shows.
 
 ## All keys
 
@@ -12,7 +12,6 @@ Built-in defaults, then `~/.config/remex/config.json`, then command-line flags; 
 | --- | --- | --- |
 | `providers.<name>` | `deepseek` and `openai` | A named endpoint: `base_url` and an optional `api_key_env` |
 | `model` | `deepseek`'s default model | `provider/model-id`, or a provider name alone |
-| `mcp_servers.<name>` | None | An MCP server; see [MCP](#mcp) |
 
 There is no config for themes, keys, commands, hooks, or plugins.
 
@@ -43,7 +42,14 @@ The provider name ends at the first `/`: `gw/Qwen/Qwen3` is `Qwen/Qwen3` on `gw`
 
 `AGENTS.md` holds short project instructions the model always needs, such as how to build and test and what to leave alone. Remex reads every `AGENTS.md` from the current directory up to the nearest directory holding `.git`, else `$HOME` or the filesystem root. The closest wins on a conflict. Files over 32 KB are truncated, and the model is told about truncated or unreadable files.
 
-A skill holds a long procedure that only some tasks need. Skills, or symlinks to them, live in `<project>/.agents/skills/<name>/SKILL.md` and `~/.agents/skills/<name>/SKILL.md`; the project wins a name clash. Codex and OpenCode share these paths. The model sees home paths as `~/…`, which file tools accept.
+A skill holds a long procedure that only some tasks need. Each skill, or a symlink to it, is a `<name>/SKILL.md` in one of four directories. When a name repeats, the first directory listed wins:
+
+1. `<project>/.agents/skills`
+2. `<project>/.claude/skills`
+3. `~/.agents/skills`
+4. `~/.claude/skills`
+
+Codex and OpenCode share the `.agents` paths, and Claude Code the `.claude` ones. Remex skips the skill named `remex`, which is written for the lead. The model is told of a skill that lost to a different one; identical copies go unreported. The model sees home paths as `~/…`, which file tools accept.
 
 ```markdown
 ---
@@ -59,47 +65,9 @@ description: Cut a new release by bumping the version, tagging it, and generatin
 
 Remex reads `AGENTS.md` files and skills once at startup; a change takes effect in the next session.
 
-## MCP
-
-MCP servers give the model extra tools. Each is a local process that Remex starts and talks to over stdio. Add them under `mcp_servers` in `~/.config/remex/config.json`:
-
-```json
-{
-  "mcp_servers": {
-    "github": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": ["GITHUB_TOKEN"]
-    }
-  }
-}
-```
-
-| Field | Purpose |
-| --- | --- |
-| `command` + `args` | Server launch command; `command` is required |
-| `env` | Names of variables Remex passes from its environment, besides `PATH`, `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `SHELL`, `TERM`, `TMPDIR`, `TZ`, and `USER` |
-| `cwd` | Working directory, relative to the project root |
-| `tools` | Expose only these tools; default is all |
-
-- Server names start with a lowercase letter or digit and hold only lowercase letters, digits, and `-`.
-- Remex refuses to start on an invalid server entry.
-- Remex ignores a repository's `.mcp.json`; copy its servers into the user config.
-- A server connects on first use and gets 30 seconds to start. If it fails, the model gets the reason, and the next call to it tries again.
-- A server that dies is restarted on the next call; a call it was running is not retried, because it may have run.
-- Remex reads the server list at startup; a change takes effect in the next session.
-- Shell commands reach the same tools: `"$REMEX" mcp_call <server> <tool> '<json>'` prints the result text, or exits non-zero with one error line. The model uses it to loop, page, or filter, so large results skip its context.
-- The session serves these calls on an owner-only Unix socket in the temporary directory, named `remex-<pid>.sock`. Each `shell` command gets `REMEX` and `REMEX_MCP_SOCKET`. The socket is removed on exit.
-
-Remote servers over HTTP, OAuth sign-in, and MCP resources, prompts, sampling, roots, and elicitation are not supported.
-
-### Web search
-
-Remex has no built-in web search or page fetch. Add a search provider's local MCP server; Exa, Tavily, Perplexity, and Brave publish one. The model can also fetch a page with `curl`. Adding several servers costs nothing at startup or per request.
-
 ## Built-in tools
 
-The model has seven tools, plus `mcp_call` when an [MCP](#mcp) server is configured. The set is fixed for the session. The first message names the working directory.
+The model has seven tools, fixed for the session. The first message names the working directory.
 
 | Tool | What it does |
 | --- | --- |
@@ -109,9 +77,14 @@ The model has seven tools, plus `mcp_call` when an [MCP](#mcp) server is configu
 | `shell` | Runs a shell command in the project root |
 | `grep` | Searches file contents by regex |
 | `glob` | Lists the files under a directory, optionally by glob |
-| `capability_search` | Searches the available MCP tools and skills |
-| `mcp_call` | Calls an MCP tool |
+| `capability_search` | Searches the available skills |
 
 `glob` and `grep` skip git-ignored files, hidden paths, and `target` directories unless asked.
 
 A `shell` command is stopped after 10 minutes unless the model sets a timeout. It has no terminal, so a program that prompts, such as `ssh` or `sudo`, fails. A background job must redirect its output, and it outlives Remex. `Esc` stops a long command, and the model gets the output so far. The command sees `AI_AGENT=remex`.
+
+### Web and external services
+
+Remex has no built-in web search or page fetch. The model fetches a page with `curl`, and can call a search provider's HTTP API or command-line tool from the shell.
+
+Remex has no MCP client; reach a service through its command-line tool or HTTP API from the shell, and add a skill that teaches the model how.

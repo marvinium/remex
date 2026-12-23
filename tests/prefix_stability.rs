@@ -271,10 +271,9 @@ async fn the_whole_builtin_tool_set_is_byte_stable_within_a_session() {
     let prefixes = parent_conversation_requests(&captured);
     assert_eq!(prefixes.len(), 2);
     let names: Vec<&String> = prefixes[0].tools.iter().map(|t| &t.name).collect();
-    assert!(
-        names.iter().any(|n| *n == remex::agent::SHELL_TOOL_NAME),
-        "the shell tool is a fixed builtin: {names:?}"
-    );
+    for fixed in [remex::agent::SHELL_TOOL_NAME, "capability_search"] {
+        assert!(names.iter().any(|n| *n == fixed), "{fixed} is a fixed builtin: {names:?}");
+    }
     assert_prefix_stable("the builtin tool set", &prefixes);
 }
 
@@ -311,38 +310,6 @@ async fn wingmen_in_different_working_and_home_directories_send_the_same_prefix(
         sent.push((prefix.system, prefix.tools));
     }
     assert!(sent[0] == sent[1], "the prefix names neither directory");
-}
-
-#[tokio::test]
-async fn mcp_call_is_registered_only_with_a_configured_server_and_either_set_is_byte_stable() {
-    for with_server in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut remex_config = remex::agent::Config::default();
-        if with_server {
-            remex_config.mcp.servers.insert(
-                "fake".to_string(),
-                remex::agent::McpServerConfig {
-                    command: Some("never-started".to_string()),
-                    ..Default::default()
-                },
-            );
-        }
-        let (backend, captured) = RecordingBackend::new(vec![text(&["one"]), text(&["two"])]);
-        let mut cfg = config(vec![], dir.path());
-        cfg.tools = remex::agent::builtin_tools();
-        let mcp = remex::agent::start_mcp(&mut cfg.tools, &remex_config, dir.path()).await;
-        let (commands, mut events) = AgentHandle::spawn_with(backend, cfg);
-
-        run_turn(&commands, &mut events, "first").await;
-        run_turn(&commands, &mut events, "second").await;
-
-        let prefixes = parent_conversation_requests(&captured);
-        let names: Vec<&str> = prefixes[0].tools.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names.contains(&"mcp_call"), with_server, "{names:?}");
-        assert!(names.contains(&"capability_search"), "{names:?}");
-        assert_prefix_stable(&format!("tools with_server={with_server}"), &prefixes);
-        mcp.shutdown().await;
-    }
 }
 
 #[tokio::test]

@@ -142,7 +142,7 @@ You are a blocked wingman's user.
 Read one only when the task needs it.
 
 - [Setup](references/setup.md): setting up Remex for your user, installing Remex and Rex, upgrading, keys, providers, the resume rule, the reaper and the panel.
-- [Configuration](references/configuration.md): providers, models, MCP, skills, `AGENTS.md`, built-in tools.
+- [Configuration](references/configuration.md): providers, models, skills, `AGENTS.md`, built-in tools, web access.
 - [Contract details](references/contract.md): command line, exit codes, environment, console keys, Program Resume, context, images.
 - [Security and privacy](references/security.md): what Remex reaches, where data goes, sandboxing.
 - [Troubleshooting](references/troubleshooting.md): a wingman exits at once, keeps retrying, or ignores a setting.

@@ -777,7 +777,7 @@ fn each_file_type_routes_to_its_scanner_and_a_python_or_plain_text_file_to_none(
         ("scripts/gates.sh", "", Some(Syntax::Shell)),
         ("scripts/run", "#!/usr/bin/env bash\n", Some(Syntax::Shell)),
         ("scripts/run", "#!/bin/sh\n", Some(Syntax::Shell)),
-        (".mcp.json", "", Some(Syntax::Commentless)),
+        ("a.json", "", Some(Syntax::Commentless)),
         ("scripts/no_comments.py", "#!/usr/bin/env python3\n", None),
         ("LICENSE", "", None),
     ];
@@ -789,7 +789,7 @@ fn each_file_type_routes_to_its_scanner_and_a_python_or_plain_text_file_to_none(
 #[test]
 fn fixtures_and_the_lockfile_are_exempt_and_everything_else_is_checked() {
     let cases = [
-        ("tests/fixtures/fake_mcp_server.py", false),
+        ("tests/fixtures/fake_responses_server.py", false),
         ("Cargo.lock", false),
         ("src/Cargo.lock", true),
         ("tests/no_comments.rs", true),

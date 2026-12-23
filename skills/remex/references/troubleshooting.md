@@ -10,7 +10,6 @@ A wingman that exits at once hit a startup or usage error before its first turn.
 | --- | --- |
 | `no API key found in NAME` | Ask your user to set `NAME`; see [Set a key](setup.md#set-a-key) |
 | Names the config file or a key in it | Ask your user to fix the file; see [Location and precedence](configuration.md#location-and-precedence) |
-| Refuses to start, naming `mcp_servers` | Ask your user to fix the entry; see [MCP](configuration.md#mcp) |
 | Says the endpoint serves several models and lists their ids | Pass `--model provider/id`, or have your user set `model`; see [Model](configuration.md#model) |
 | `Remex needs a terminal on stdin` | Launch it in a Rex terminal, as the skill's Launch section shows, not through a pipe |
 
@@ -47,6 +46,6 @@ The log is append-only.
 | --- | --- |
 | A self-hosted gateway returns 404 or asks for a model | [Providers and gateways](configuration.md#providers-and-gateways) |
 | A config key has no effect | [Location and precedence](configuration.md#location-and-precedence) |
-| A changed `AGENTS.md`, skill, or MCP server has no effect | [AGENTS.md and skills](configuration.md#agentsmd-and-skills) |
+| A changed `AGENTS.md` or skill has no effect | [AGENTS.md and skills](configuration.md#agentsmd-and-skills) |
 | The model cannot read `.env` | [Secrets stay out of the context](security.md#secrets-stay-out-of-the-context) |
 | A sandboxed wingman looks stuck | [Sandbox troubleshooting](security.md#sandbox-troubleshooting) |

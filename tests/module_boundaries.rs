@@ -160,7 +160,7 @@ fn module_roots() -> Vec<PathBuf> {
 #[test]
 fn every_module_with_submodules_holds_only_declarations_and_re_exports() {
     let roots = module_roots();
-    for both_layouts in ["src/agent/mod.rs", "src/agent/mcp.rs"] {
+    for both_layouts in ["src/agent/mod.rs", "src/agent/history.rs"] {
         assert!(roots.iter().any(|p| p.ends_with(both_layouts)), "{both_layouts} is not a root");
     }
     let declaration =

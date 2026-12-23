@@ -1,12 +1,12 @@
 # Remex development guide
 
-Remex is an opinionated, minimal terminal coding agent in Rust: chosen defaults, almost no configuration, and two extension axes, skills and MCP. It owns its whole stack, from the wire to the tools, and speaks only the OpenAI Responses API. It is a wingman: a lead agent tasks it with one scoped job. As in MUM-T, a strong lead plans, decides, and verifies, while many fast, cheap Remex wingmen execute. DeepSeek's Super-agent splits the other way, a light lead and strong wingmen. Its one contract, a line console in a Rex terminal reporting through OSC 7501 and OSC 7577, holds no orchestrator-specific code. The reference lives in `skills/remex/references/`, which the lead reads for its user; the website in `site/` is for people.
+Remex is an opinionated, minimal terminal coding agent in Rust: chosen defaults, almost no configuration, and one extension axis, skills. It owns its whole stack, from the wire to the tools, and speaks only the OpenAI Responses API. It is a wingman: a lead agent tasks it with one scoped job. As in MUM-T, a strong lead plans, decides, and verifies, while many fast, cheap Remex wingmen execute. DeepSeek's Super-agent splits the other way, a light lead and strong wingmen. Its one contract, a line console in a Rex terminal reporting through OSC 7501 and OSC 7577, holds no orchestrator-specific code. The reference lives in `skills/remex/references/`, which the lead reads for its user; the website in `site/` is for people.
 
 References: fx (github.com/vercel-labs/fx, Zig) for product shape; maki (tontinton/maki), smelt (leonardcser/smelt), goose (aaif-goose/goose), and uji (uji-labs/uji) for behaviour. They are cloned at `~/github.com/<owner>/<repo>`. Check claims about them against their source. When a rule is missing, take the simplest behaviour two of them share; copy no code.
 
 ## Invariants
 
-**The defaults are the product.** A setting exists only if you can say why the user must change it; otherwise hardcode it. User state is plain text: `~/.config/remex/config.json`, `AGENTS.md`, `.agents/skills/`.
+**The defaults are the product.** A setting exists only if you can say why the user must change it; otherwise hardcode it. User state is plain text: `~/.config/remex/config.json`, `AGENTS.md`, `.agents/skills/`, `.claude/skills/`.
 
 **As fast and as small as possible.** Weigh a feature by what it costs in time, memory, and bytes against what it gives.
 
@@ -24,12 +24,11 @@ Traps you hit without reading the code:
 - **Retries are bounded by time, not attempts**: back off within a 2-minute window, then stop. Retry waits must be interruptible. The stream timeout is 10 minutes because gateways send no heartbeat while the model thinks.
 - **Every byte of a tool result is paid again each turn** until compacted.
 - **Images go only into a user message's image part**, never into a tool result's content.
-- **MCP server tools stay out of the request prefix**; only `capability_search` is in it, plus `mcp_call` when the config names a server. Connections are lazy: a server connects on its first call. Shell children call MCP tools through the session's socket with `"$REMEX" mcp_call`.
 - **Move a blocking call into `spawn_blocking` when it is unbounded**, not when it is slow.
 
 ## Configuration
 
-Strict JSON, user config only: a project's `.remex/config.json` or `.mcp.json` is ignored. Remex never writes it; the user, or their lead on request, edits it. Reading config executes nothing.
+Strict JSON, user config only: a project's `.remex/config.json` is ignored. Remex never writes it; the user, or their lead on request, edits it. Reading config executes nothing.
 
 ## Conventions
 

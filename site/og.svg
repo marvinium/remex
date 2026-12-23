@@ -43,7 +43,7 @@
     <tspan x="72" y="250">Coding wingmen for</tspan>
     <tspan x="72" y="338">your coding agent.</tspan>
   </text>
-  <text x="74" y="402" fill="#333e4d" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="27">Each Remex is a 3.3 MB binary that starts in 2.9 ms.</text>
+  <text x="74" y="402" fill="#333e4d" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="27">Each Remex is a 2.8 MB binary that starts in 2.9 ms.</text>
   <rect x="72" y="458" width="760" height="76" rx="18" fill="#101621"/>
   <text x="102" y="506" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="24" fill="#e3e8ee"><tspan fill="#f8a052">$ </tspan>curl -fsSL https://remex.run/install.sh | sh</text>
 </svg>

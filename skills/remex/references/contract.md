@@ -64,6 +64,6 @@ Every 45 minutes of one turn, Remex tells the model how long the turn has run an
 
 ## Images
 
-The model sees an image when a message names it with `@path`, when `read` opens one, or when an MCP tool returns one. Formats are png, jpeg, gif, and webp, at most 8000 pixels on the long edge.
+The model sees an image when a message names it with `@path` or when `read` opens one. Formats are png, jpeg, gif, and webp, at most 8000 pixels on the long edge.
 
 `read` takes up to 5 MiB, `@path` up to 3.75 MiB. Images are not resized, and one over a limit is replaced by a note naming the limit. `@path` cannot name a path with spaces.

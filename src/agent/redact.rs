@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_tool_scope_table_defaults_toward_redacting() {
-        for tool in ["shell", "mcp_call", "a_tool_from_2027"] {
+        for tool in ["shell", "capability_search", "a_tool_from_2027"] {
             assert_eq!(scope_for_tool(tool), RedactScope::ValuesAndShapes, "{tool}");
         }
         for tool in FILE_CONTENT_TOOLS {

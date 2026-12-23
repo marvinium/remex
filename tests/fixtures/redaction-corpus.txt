@@ -41,7 +41,7 @@
 #   08-third-party-python      FROZEN       huggingface_hub/_eval_results.py:57-66, httpx tests/models/test_url.py
 #   08-third-party-rust        FROZEN       aws-lc-rs-1.17.3/src/kem.rs:75-100
 #   09-pty-residue             CAPTURED     printf (in the script) into redaction-corpus-pty.bin
-#   10-fetched-page-text       SYNTHESIZED  an API docs page rendered to text, as an MCP reader tool returns it — see below
+#   10-fetched-page-text       SYNTHESIZED  an API docs page rendered to text, as a reader tool returns it — see below
 #   10-fetched-json            SYNTHESIZED  a JSON API response, verbatim, as `curl` prints it — see below
 #
 # THE SYNTHESIZED SECTIONS, AND WHY THEY ARE NOT CAPTURES
@@ -58,12 +58,11 @@
 #
 # THE TWO FETCHED SECTIONS
 #
-# A fetched page reaches the redactor through `mcp_call` (a reader or fetch tool on an MCP server)
-# or through `curl` in `shell`. Neither is on FILE_CONTENT_TOOLS, so both get both tiers. A reader
-# tool renders HTML to text before returning it, so `<script>`, `<meta>`, data URIs, srcset, CSP
-# nonces and SRI integrity are absent from what it returns. The dangerous shapes left are body
-# prose, shell and YAML examples from `<pre>`, tables, and link footnotes; 10-fetched-page-text
-# synthesizes those.
+# A fetched page reaches the redactor through `shell`: `curl`, or a command-line reader tool.
+# `shell` is not on FILE_CONTENT_TOOLS, so the page gets both tiers. A reader tool renders HTML to
+# text before returning it, so `<script>`, `<meta>`, data URIs, srcset, CSP nonces and SRI integrity
+# are absent from what it returns. The dangerous shapes left are body prose, shell and YAML examples
+# from `<pre>`, tables, and link footnotes; 10-fetched-page-text synthesizes those.
 #
 # They are SYNTHESIZED rather than captured from a real site: a corpus tied to one site's HTML on
 # one day rots with that site, and these sections claim a shape, not a page. The rendering step is
@@ -202,14 +201,6 @@ Date:   Wed Aug 12 14:41:29 2026 +0800
     Design track (Status: proposed — these gate a future implementation
     tranche, they change no behavior today):
     
-    - docs/superpowers/specs/2026-08-12-mcp-design.md (691 lines). MCP as a
-      permission-model question first: read_only() is false unconditionally
-      (the MCP spec's own MUST-treat-annotations-as-untrusted), a new
-      WriteAction::Remote, the transport endpoint as a config-time egress
-      decision rather than a per-call allowlist entry, deny-by-default grants
-      that need zero permission.rs changes, and a trust gate keyed on
-      project-layer SPAWN-DETERMINING keys — the review-found predicate that
-      survives a project layer overwriting `command` on a user-declared server.
     - docs/superpowers/specs/2026-08-12-secret-redaction-design.md (483 lines).
       One redaction seam covering five sinks, two tiers (exact-match on
       secret-named env values incl. base64/percent encodings; memory_redact's

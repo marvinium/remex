@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use crate::agent::prompt::{shown_path, Omission, OmissionKind, OmissionReason, SkillMeta};
 
 pub(crate) const SHARED_SKILLS_REL: &str = ".agents/skills";
+const CLAUDE_SKILLS_REL: &str = ".claude/skills";
+const SKILLS_RELS_LOWEST_FIRST: [&str; 2] = [CLAUDE_SKILLS_REL, SHARED_SKILLS_REL];
+const LEAD_SKILL_NAME: &str = "remex";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SkillDiscovery {
@@ -11,18 +14,25 @@ pub(crate) struct SkillDiscovery {
     pub omissions: Vec<Omission>,
 }
 
+struct Candidate {
+    meta: SkillMeta,
+    file: PathBuf,
+}
+
 pub(crate) fn discover_skills(project_root: &Path) -> SkillDiscovery {
     discover_skills_in(crate::agent::config::home_dir().as_deref(), project_root)
 }
 
 pub(crate) fn discover_skills_in(home: Option<&Path>, project_root: &Path) -> SkillDiscovery {
-    let mut by_name: BTreeMap<String, SkillMeta> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
     let mut omissions: Vec<Omission> = Vec::new();
 
-    let roots =
-        [home.map(|h| h.join(SHARED_SKILLS_REL)), Some(project_root.join(SHARED_SKILLS_REL))];
+    let roots = [home, Some(project_root)]
+        .into_iter()
+        .flatten()
+        .flat_map(|level| SKILLS_RELS_LOWEST_FIRST.map(|rel| level.join(rel)));
     let mut scanned: Vec<PathBuf> = Vec::new();
-    for root in roots.into_iter().flatten() {
+    for root in roots {
         let key = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         if scanned.contains(&key) {
             continue;
@@ -31,15 +41,36 @@ pub(crate) fn discover_skills_in(home: Option<&Path>, project_root: &Path) -> Sk
         scan_dir(home, project_root, &root, &mut by_name, &mut omissions);
     }
 
+    let mut skills = Vec::with_capacity(by_name.len());
+    for mut candidates in by_name.into_values() {
+        let Some(winner) = candidates.pop() else {
+            continue;
+        };
+        for loser in candidates {
+            if !same_contents(&loser.file, &winner.file) {
+                omissions.push(Omission {
+                    kind: OmissionKind::Skill,
+                    path: loser.meta.skill_md_path,
+                    reason: OmissionReason::DuplicateName { winner: winner.meta.dir.clone() },
+                });
+            }
+        }
+        skills.push(winner.meta);
+    }
+
     omissions.sort_by(|a, b| a.path.cmp(&b.path));
-    SkillDiscovery { skills: by_name.into_values().collect(), omissions }
+    SkillDiscovery { skills, omissions }
+}
+
+fn same_contents(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::read(a), std::fs::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn scan_dir(
     home: Option<&Path>,
     project_root: &Path,
     skills_dir: &Path,
-    by_name: &mut BTreeMap<String, SkillMeta>,
+    by_name: &mut BTreeMap<String, Vec<Candidate>>,
     omissions: &mut Vec<Omission>,
 ) {
     let Ok(entries) = std::fs::read_dir(skills_dir) else {
@@ -69,20 +100,15 @@ fn scan_dir(
             }
         };
         match parse_frontmatter(&raw) {
+            Ok(fm) if fm.name == LEAD_SKILL_NAME => {}
             Ok(fm) => {
-                let found = SkillMeta {
-                    name: fm.name,
+                let meta = SkillMeta {
+                    name: fm.name.clone(),
                     description: fm.description,
                     skill_md_path: shown_path(project_root, home, &skill_md),
                     dir: shown_path(project_root, home, &dir),
                 };
-                if let Some(shadowed) = by_name.insert(found.name.clone(), found.clone()) {
-                    omissions.push(Omission {
-                        kind: OmissionKind::Skill,
-                        path: shadowed.skill_md_path,
-                        reason: OmissionReason::DuplicateName { winner: found.dir },
-                    });
-                }
+                by_name.entry(fm.name).or_default().push(Candidate { meta, file: skill_md });
             }
             Err(detail) => skip(OmissionReason::InvalidFrontmatter { detail }),
         }
@@ -381,55 +407,42 @@ mod tests {
     }
 
     #[test]
-    fn discovers_both_roots() {
-        let home = tempfile::tempdir().unwrap();
-        let proj = tempfile::tempdir().unwrap();
-        write_skill(home.path(), SHARED_SKILLS_REL, "ha", "home agents", "");
-        write_skill(proj.path(), SHARED_SKILLS_REL, "pa", "project agents", "");
-
-        let found = discover_skills_in(Some(home.path()), proj.path());
-        let names: Vec<&str> = found.skills.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, vec!["ha", "pa"]);
-        assert!(found.omissions.is_empty());
+    fn the_skill_directories_that_other_agents_write_are_pinned() {
+        assert_eq!(SKILLS_RELS_LOWEST_FIRST, [".claude/skills", ".agents/skills"]);
     }
 
     #[test]
-    fn a_user_level_skill_is_shown_from_tilde_and_its_shown_path_reads_the_skill() {
+    fn a_skill_in_any_of_the_four_roots_is_shown_under_a_path_that_reads_it() {
         let home = tempfile::tempdir().unwrap();
         let proj = tempfile::tempdir().unwrap();
-        write_skill(home.path(), SHARED_SKILLS_REL, "ha", "home agents", "home body");
-        write_skill(proj.path(), SHARED_SKILLS_REL, "pa", "project agents", "");
+        write_skill(home.path(), CLAUDE_SKILLS_REL, "a", "home claude", "body of a");
+        write_skill(home.path(), SHARED_SKILLS_REL, "b", "home agents", "body of b");
+        write_skill(proj.path(), CLAUDE_SKILLS_REL, "c", "project claude", "body of c");
+        write_skill(proj.path(), SHARED_SKILLS_REL, "d", "project agents", "body of d");
 
         let found = discover_skills_in(Some(home.path()), proj.path());
+        assert!(found.omissions.is_empty(), "{:?}", found.omissions);
         let shown: Vec<(&str, &str)> =
             found.skills.iter().map(|s| (s.skill_md_path.as_str(), s.dir.as_str())).collect();
         assert_eq!(
             shown,
             [
-                ("~/.agents/skills/ha/SKILL.md", "~/.agents/skills/ha"),
-                (".agents/skills/pa/SKILL.md", ".agents/skills/pa"),
+                ("~/.claude/skills/a/SKILL.md", "~/.claude/skills/a"),
+                ("~/.agents/skills/b/SKILL.md", "~/.agents/skills/b"),
+                (".claude/skills/c/SKILL.md", ".claude/skills/c"),
+                (".agents/skills/d/SKILL.md", ".agents/skills/d"),
             ]
         );
         let ctx = crate::agent::tool::ToolContext::new(proj.path());
-        let full = crate::agent::tools::files::resolve_in(
-            ctx.root(),
-            Some(home.path()),
-            Path::new(shown[0].0),
-        );
-        let text = crate::agent::tools::files::read_text(&ctx, &full).unwrap();
-        assert!(text.ends_with("home body"), "{text}");
-    }
-
-    #[test]
-    fn claude_directory_is_not_a_root() {
-        let home = tempfile::tempdir().unwrap();
-        let proj = tempfile::tempdir().unwrap();
-        write_skill(home.path(), ".claude/skills", "rex", "home claude", "");
-        write_skill(proj.path(), ".claude/skills", "pc", "project claude", "");
-
-        let found = discover_skills_in(Some(home.path()), proj.path());
-        assert!(found.skills.is_empty(), "{found:?}");
-        assert!(found.omissions.is_empty(), "{:?}", found.omissions);
+        for skill in &found.skills {
+            let full = crate::agent::tools::files::resolve_in(
+                ctx.root(),
+                Some(home.path()),
+                Path::new(&skill.skill_md_path),
+            );
+            let text = crate::agent::tools::files::read_text(&ctx, &full).unwrap();
+            assert!(text.ends_with(&format!("body of {}", skill.name)), "{text}");
+        }
     }
 
     #[test]
@@ -552,21 +565,105 @@ mod tests {
     }
 
     #[test]
-    fn project_overrides_home_by_name_and_records_the_loser() {
+    fn the_project_beats_home_then_agents_beats_claude_and_each_differing_loser_is_reported() {
+        const ROOTS_LOWEST_FIRST: [(bool, &str, &str); 4] = [
+            (true, CLAUDE_SKILLS_REL, "~/.claude/skills/dup"),
+            (true, SHARED_SKILLS_REL, "~/.agents/skills/dup"),
+            (false, CLAUDE_SKILLS_REL, ".claude/skills/dup"),
+            (false, SHARED_SKILLS_REL, ".agents/skills/dup"),
+        ];
+        for used in [&[0, 1][..], &[1, 2], &[2, 3], &[0, 1, 2, 3]] {
+            let home = tempfile::tempdir().unwrap();
+            let proj = tempfile::tempdir().unwrap();
+            for &n in used {
+                let (at_home, rel, shown) = ROOTS_LOWEST_FIRST[n];
+                let level = if at_home { home.path() } else { proj.path() };
+                write_skill(level, rel, "dup", shown, "");
+            }
+
+            let found = discover_skills_in(Some(home.path()), proj.path());
+
+            let (winner, losers) = used.split_last().unwrap();
+            let winner = ROOTS_LOWEST_FIRST[*winner].2;
+            assert_eq!(found.skills.len(), 1, "{used:?}");
+            assert_eq!(found.skills[0].description, winner, "{used:?}");
+            assert_eq!(found.skills[0].dir, winner, "{used:?}");
+            let mut want: Vec<Omission> = losers
+                .iter()
+                .map(|&n| Omission {
+                    kind: OmissionKind::Skill,
+                    path: format!("{}/SKILL.md", ROOTS_LOWEST_FIRST[n].2),
+                    reason: OmissionReason::DuplicateName { winner: winner.into() },
+                })
+                .collect();
+            want.sort_by(|a, b| a.path.cmp(&b.path));
+            assert_eq!(found.omissions, want, "{used:?}");
+        }
+    }
+
+    #[test]
+    fn the_skill_shipped_for_the_lead_is_never_offered_to_a_wingman() {
+        let shipped = include_str!("../../skills/remex/SKILL.md");
+        assert_eq!(parse_frontmatter(shipped).unwrap().name, LEAD_SKILL_NAME);
+
         let home = tempfile::tempdir().unwrap();
         let proj = tempfile::tempdir().unwrap();
-        write_skill(home.path(), SHARED_SKILLS_REL, "dup", "home version", "");
-        write_skill(proj.path(), SHARED_SKILLS_REL, "dup", "project version", "");
+        for (level, rel) in [
+            (home.path(), CLAUDE_SKILLS_REL),
+            (home.path(), SHARED_SKILLS_REL),
+            (proj.path(), CLAUDE_SKILLS_REL),
+            (proj.path(), SHARED_SKILLS_REL),
+        ] {
+            let dir = level.join(rel).join("remex");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), shipped).unwrap();
+        }
+        write_skill(home.path(), SHARED_SKILLS_REL, "deploy", "ships it", "");
 
         let found = discover_skills_in(Some(home.path()), proj.path());
 
-        assert_eq!(found.skills.len(), 1);
-        assert_eq!(found.skills[0].description, "project version");
+        let names: Vec<&str> = found.skills.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["deploy"]);
+        assert!(found.omissions.is_empty(), "{:?}", found.omissions);
+    }
+
+    #[test]
+    fn a_linked_or_byte_identical_duplicate_is_dropped_without_a_report() {
+        for linked in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let proj = tempfile::tempdir().unwrap();
+            let kept = write_skill(home.path(), SHARED_SKILLS_REL, "dup", "one skill", "body");
+            if linked {
+                let root = home.path().join(CLAUDE_SKILLS_REL);
+                std::fs::create_dir_all(&root).unwrap();
+                std::os::unix::fs::symlink(&kept, root.join("dup")).unwrap();
+            } else {
+                write_skill(home.path(), CLAUDE_SKILLS_REL, "dup", "one skill", "body");
+            }
+
+            let found = discover_skills_in(Some(home.path()), proj.path());
+
+            let dirs: Vec<&str> = found.skills.iter().map(|s| s.dir.as_str()).collect();
+            assert_eq!(dirs, ["~/.agents/skills/dup"], "linked: {linked}");
+            assert!(found.omissions.is_empty(), "linked: {linked}: {:?}", found.omissions);
+        }
+    }
+
+    #[test]
+    fn a_loser_is_compared_with_the_skill_that_was_kept_not_with_one_that_lost_too() {
+        let home = tempfile::tempdir().unwrap();
+        let proj = tempfile::tempdir().unwrap();
+        write_skill(home.path(), CLAUDE_SKILLS_REL, "dup", "kept text", "");
+        write_skill(home.path(), SHARED_SKILLS_REL, "dup", "other text", "");
+        write_skill(proj.path(), SHARED_SKILLS_REL, "dup", "kept text", "");
+
+        let found = discover_skills_in(Some(home.path()), proj.path());
+
         assert_eq!(
             found.omissions,
-            vec![Omission {
+            [Omission {
                 kind: OmissionKind::Skill,
-                path: format!("~/{SHARED_SKILLS_REL}/dup/SKILL.md"),
+                path: "~/.agents/skills/dup/SKILL.md".into(),
                 reason: OmissionReason::DuplicateName { winner: ".agents/skills/dup".into() },
             }]
         );

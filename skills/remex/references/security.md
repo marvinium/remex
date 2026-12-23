@@ -9,16 +9,16 @@ Remex never asks before it acts. Its tools run as you:
 - File tools can read and write any path, except credential files.
 - Shell commands can do anything you can, including reach localhost, internal networks, and cloud metadata addresses.
 
-Repository files, web pages, and MCP results can carry instructions aimed at the model. For untrusted work, run Remex in the [OpenShell sandbox](#openshell-sandbox).
+Repository files, web pages, and command output can carry instructions aimed at the model. For untrusted work, run Remex in the [OpenShell sandbox](#openshell-sandbox).
 
 ## Where your data goes
 
-Conversations go only to the provider in use, and each key only to its own provider. MCP servers receive their tool arguments. Shell commands and MCP servers reach whatever hosts they target. Remex has no telemetry. A binary installed by the installer asks GitHub for the latest release at most once a day, sending only its version in the User-Agent; see [Upgrade](setup.md#upgrade).
+Conversations go only to the provider in use, and each key only to its own provider. Shell commands reach whatever hosts they target. Remex has no telemetry. A binary installed by the installer asks GitHub for the latest release at most once a day, sending only its version in the User-Agent; see [Upgrade](setup.md#upgrade).
 
 ## Secrets stay out of the context
 
-- **Redaction**: before tool output reaches the model, the screen, or disk, Remex replaces the provider key and values of variables named like `KEY`, `TOKEN`, `SECRET`, or `PASSWORD`. Variables an MCP server's `env` lists are replaced too.
-- **Token formats**: shell and MCP output also loses token formats such as JWTs, AWS and GitHub tokens, and private keys. A private key cut short is replaced through the end of the output. The text of an `@path` file is redacted like `read` output.
+- **Redaction**: before tool output reaches the model, the screen, or disk, Remex replaces the provider key and values of variables named like `KEY`, `TOKEN`, `SECRET`, or `PASSWORD`.
+- **Token formats**: shell output also loses token formats such as JWTs, AWS and GitHub tokens, and private keys. A private key cut short is replaced through the end of the output. The text of an `@path` file is redacted like `read` output.
 - **Environment**: shell commands inherit your full environment, so `gh` and `aws` work. A secret value in their output becomes `[REDACTED:env:NAME]`.
 - **Credential files**: file tools refuse Remex's own config, `.env` but not `.env.example`, `*.pem`, `id_rsa`, and the like; `@path` references get a note instead, and `grep` skips them. `cat .env` in the shell still works, and unrecognized secrets in it reach the model.
 - **Keys**: API keys live only in the environment variables named by `api_key_env`, read from Remex's environment or your login shell. Remex never writes them to a file.

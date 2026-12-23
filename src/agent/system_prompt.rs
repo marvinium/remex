@@ -54,7 +54,7 @@ const SECTIONS: &[&str] = &[
 ];
 
 #[cfg(test)]
-const FUTURE_TOOL_NAMES: &[&str] = &["shell", "read_tool_result", "capability_search", "mcp_call"];
+const FUTURE_TOOL_NAMES: &[&str] = &["shell", "read_tool_result", "capability_search"];
 
 #[cfg(test)]
 pub(crate) fn contains_word(haystack: &str, word: &str) -> bool {

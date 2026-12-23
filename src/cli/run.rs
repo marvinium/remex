@@ -1,16 +1,12 @@
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use crate::agent::mcp::McpBridge;
-use crate::agent::mcp_startup::McpStartup;
-use crate::agent::process::pass_to_every_child;
 use crate::agent::upgrade::start_in_background;
 use crate::agent::{install_tls_provider, resume, Config, Reopened, Sessions, TEST_SCRIPT_ENV};
 
 use super::args::{from_env, Cli, Command, EXIT_USAGE};
 use super::console::{run_console, Resumed, NEEDS_A_TERMINAL};
 use super::endpoint_model::{adopt_endpoint_default_model, must_set_model, EndpointModel};
-use super::mcp_call::run_mcp_call;
 use super::program_resume::{command_name, take_token, Reporter, Resumable, Token};
 use super::run_groups::RunGroups;
 use super::session_plan::unrecorded_warning;
@@ -23,9 +19,6 @@ const EXIT_STARTUP_FAILED: i32 = 1;
 pub fn main() {
     let token = take_token();
     let cli = from_env();
-    if let Some(Command::McpCall { server, tool, arguments }) = &cli.command {
-        std::process::exit(run_mcp_call(server, tool, arguments.as_deref()));
-    }
     let mut config = load_config(cli.model.as_deref()).unwrap_or_else(|(code, msg)| {
         eprintln!("error: {msg}");
         std::process::exit(code);
@@ -85,7 +78,7 @@ async fn run(
 
     if let Some(Command::Status { json }) = &cli.command {
         let _ = adopt_endpoint_default_model(&mut config).await;
-        let code = run_status(&config, &project, *json).await;
+        let code = run_status(&config, &project, *json);
         std::process::exit(code);
     }
 
@@ -114,11 +107,10 @@ async fn run(
     let session = log.as_ref().map(|log| (log.id().to_string(), log.path().to_path_buf()));
 
     let unrecorded = unrecorded_warning(sessions.is_some());
-    let Wired { mut agent_config, mcp, mut warnings } =
-        wire_agent(&project, &config, test_script.is_none(), unrecorded).await;
+    let Wired { mut agent_config, warnings } =
+        wire_agent(&project, &config, test_script.is_none(), unrecorded);
     agent_config.log = log;
     agent_config.conversation = conversation.unwrap_or_default();
-    let bridge = open_bridge(&mcp, &mut warnings);
     let groups = RunGroups::record();
     let stop = stop_signals::listen(groups.clone());
     for warning in &warnings {
@@ -128,24 +120,8 @@ async fn run(
     let resumable = Resumable::new(reporter, session);
     let first = first_message(&cli);
     let code = run_console(backend, agent_config, first, stop, resumable, resumed).await;
-    drop(bridge);
-    mcp.shutdown().await;
     groups.sweep().await;
     std::process::exit(code);
-}
-
-fn open_bridge(mcp: &McpStartup, warnings: &mut Vec<String>) -> Option<McpBridge> {
-    let executable = || std::env::current_exe().unwrap_or_else(|_| PathBuf::from("remex"));
-    match mcp.open_bridge(executable)? {
-        Ok(bridge) => {
-            pass_to_every_child(bridge.child_env());
-            Some(bridge)
-        }
-        Err(err) => {
-            warnings.push(format!("shell commands cannot call MCP tools: {err}"));
-            None
-        }
-    }
 }
 
 fn run_saved_model(

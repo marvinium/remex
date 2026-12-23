@@ -193,7 +193,7 @@ fn exit_line(status: ExitStatus) -> String {
     )
 }
 
-pub(crate) fn plain(text: &str) -> String {
+fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

@@ -3,21 +3,18 @@ use crate::agent::output::{render_json, Snapshot};
 pub(crate) const EXIT_USAGE: i32 = 2;
 
 const STATUS: &str = "status";
-pub(crate) const MCP_CALL: &str = "mcp_call";
 
 const HELP: &str = "\
 A minimal terminal coding agent
 
 Usage: remex [--model PROVIDER/MODEL] [--resume ID] [PROMPT]...
        remex status [--json] [--model PROVIDER/MODEL]
-       remex mcp_call SERVER TOOL [ARGUMENTS|-]
 
 Arguments:
   [PROMPT]...  Start the interactive session with this as the first message
 
 Commands:
-  status    Print this run's resolved provider, model and workspace
-  mcp_call  Call an MCP tool through the session whose shell runs this; JSON ARGUMENTS, or stdin
+  status  Print this run's resolved provider, model and workspace
 
 Options:
   --model PROVIDER/MODEL  Override config.json's model for this run: \"gw/gpt-5.1\", or a provider name alone for its default
@@ -41,7 +38,6 @@ pub(crate) struct Cli {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Status { json: bool },
-    McpCall { server: String, tool: String, arguments: Option<String> },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,10 +71,6 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, St
     let mut args = args.into_iter();
     let mut options_ended = false;
     while let Some(arg) = args.next() {
-        if !options_ended && cli.command.is_none() && cli.prompt.is_empty() && arg == MCP_CALL {
-            cli.command = Some(mcp_call(&mut args)?);
-            continue;
-        }
         if options_ended || arg == "-" || !arg.starts_with('-') {
             positional(&mut cli, arg, options_ended)?;
             continue;
@@ -135,17 +127,6 @@ fn positional(cli: &mut Cli, arg: String, options_ended: bool) -> Result<(), Str
         cli.prompt.push(arg);
     }
     Ok(())
-}
-
-fn mcp_call(args: &mut impl Iterator<Item = String>) -> Result<Command, String> {
-    let (Some(server), Some(tool)) = (args.next(), args.next()) else {
-        return Err(format!("{MCP_CALL} needs a SERVER and a TOOL"));
-    };
-    let arguments = args.next().filter(|arguments| arguments != "-");
-    match args.next() {
-        Some(extra) => Err(unexpected(&extra)),
-        None => Ok(Command::McpCall { server, tool, arguments }),
-    }
 }
 
 fn unexpected(arg: &str) -> String {
@@ -205,7 +186,6 @@ mod tests {
             (&["--resume="], no_id("")),
             (&["--resume", "s1", "status"], Err(RESUME_RUNS_THE_CONSOLE.into())),
             (&["status", "--resume", "s1"], Err(RESUME_RUNS_THE_CONSOLE.into())),
-            (&["--resume", "s1", "mcp_call", "a", "b"], Err(RESUME_RUNS_THE_CONSOLE.into())),
         ];
         for (args, expected) in cases {
             assert_eq!(parsed(args), expected, "{args:?}");
@@ -214,14 +194,6 @@ mod tests {
 
     fn status(json: bool) -> Option<Command> {
         Some(Command::Status { json })
-    }
-
-    fn mcp(server: &str, tool: &str, arguments: Option<&str>) -> Option<Command> {
-        Some(Command::McpCall {
-            server: server.to_string(),
-            tool: tool.to_string(),
-            arguments: arguments.map(str::to_string),
-        })
     }
 
     fn parsed(args: &[&str]) -> Result<Parsed, String> {
@@ -250,22 +222,6 @@ mod tests {
             (&["--", "status"], run(None, &["status"], None)),
             (&["--", "--model", "m", "--help"], run(None, &["--model", "m", "--help"], None)),
             (&["hi", "--", "-x"], run(None, &["hi", "-x"], None)),
-            (&["mcp_call", "gh", "list"], run(None, &[], mcp("gh", "list", None))),
-            (&["mcp_call", "gh", "list", "-"], run(None, &[], mcp("gh", "list", None))),
-            (&["mcp_call", "gh", "list", "{}"], run(None, &[], mcp("gh", "list", Some("{}")))),
-            (
-                &["mcp_call", "gh", "list", r#"{"q":"--help"}"#],
-                run(None, &[], mcp("gh", "list", Some(r#"{"q":"--help"}"#))),
-            ),
-            (&["mcp_call", "--json", "-V"], run(None, &[], mcp("--json", "-V", None))),
-            (&["--model", "m", "mcp_call", "a", "b"], run(Some("m"), &[], mcp("a", "b", None))),
-            (&["fix", "mcp_call"], run(None, &["fix", "mcp_call"], None)),
-            (&["fix", "mcp_call", "a", "b"], run(None, &["fix", "mcp_call", "a", "b"], None)),
-            (&["--", "mcp_call", "a", "b"], run(None, &["mcp_call", "a", "b"], None)),
-            (&["mcp_call"], Err("mcp_call needs a SERVER and a TOOL".into())),
-            (&["mcp_call", "gh"], Err("mcp_call needs a SERVER and a TOOL".into())),
-            (&["mcp_call", "a", "b", "{}", "x"], Err("unexpected argument 'x'".into())),
-            (&["status", "mcp_call"], Err("unexpected argument 'mcp_call'".into())),
             (&["--help"], Ok(Parsed::Help)),
             (&["-h"], Ok(Parsed::Help)),
             (&["status", "--help"], Ok(Parsed::Help)),
@@ -308,7 +264,6 @@ mod tests {
             "--help",
             "--version",
             STATUS,
-            MCP_CALL,
             "[PROMPT]",
         ] {
             assert!(HELP.contains(word), "{word}");

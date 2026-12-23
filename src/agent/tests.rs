@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use tokio::sync::mpsc;
 
 use crate::agent::agent_loop::{LoopState, Session};
@@ -526,7 +528,7 @@ async fn a_representative_session_reads_back_from_its_saved_log_as_it_is_held() 
     fx.config.tools.insert(Arc::new(Snapshot));
     let shot = dir.path().join("shot.png");
     let image = png("shot.png");
-    std::fs::write(&shot, crate::agent::image::decode_base64(&image.data).unwrap()).unwrap();
+    std::fs::write(&shot, STANDARD.decode(&image.data).unwrap()).unwrap();
     let text = |said: &str| ScriptItem::Text(said.to_string());
     let snapshot = ScriptItem::Call(ToolUse {
         id: "c1".into(),

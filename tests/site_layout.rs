@@ -344,7 +344,7 @@ fn a_link_into_docs_is_recognised_however_it_is_written() {
     let site_url = site_url();
     let cases = [
         ("docs/index.html".to_string(), true),
-        ("../docs/index.html#mcp".to_string(), true),
+        ("../docs/index.html#tools".to_string(), true),
         ("/docs/index.md".to_string(), true),
         (format!("{site_url}/docs/index.md"), true),
         ("https://github.com/marvinium/remex/blob/main/docs/index.md".to_string(), true),
@@ -385,7 +385,6 @@ fn a_heading_anchor_is_github_s_lowercase_hyphenated_slug() {
     let cases = [
         ("OpenShell sandbox", "openshell-sandbox"),
         ("AGENTS.md and skills", "agentsmd-and-skills"),
-        ("MCP", "mcp"),
         ("Built-in tools", "built-in-tools"),
         ("Exit codes: `remex`", "exit-codes-remex"),
     ];

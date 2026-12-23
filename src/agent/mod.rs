@@ -16,8 +16,6 @@ pub mod image;
 mod injection;
 mod login_shell;
 pub mod loop_guard;
-pub mod mcp;
-pub mod mcp_startup;
 pub(crate) mod mention;
 pub mod model_catalog;
 mod openai;
@@ -52,7 +50,7 @@ pub use backend::{
     ToolDefinition, ToolResult, ToolUse, Turn, FALLBACK_MAX_OUTPUT_TOKENS,
 };
 pub use backend_factory::{build_backend, install_tls_provider};
-pub use config::{user_config_path, ApiKey, Config, Endpoint, KeyOrigin, McpServerConfig};
+pub use config::{user_config_path, ApiKey, Config, Endpoint, KeyOrigin};
 pub use debug_log::{debug_log, LOG_ENV};
 pub use error::{BackendError, ToolError};
 pub use handle::{AgentCommands, AgentConfig, AgentEvents, AgentHandle};
@@ -64,7 +62,6 @@ pub use image::ImageData;
 pub use injection::{escape_block_body, framed_block};
 pub use login_shell::LOGIN_SHELL_TIMEOUT;
 pub use loop_guard::{CallObservation, LoopGuard};
-pub use mcp_startup::start_mcp;
 pub use model_catalog::{
     default_model as default_model_from_catalog, fetch as fetch_model_catalog, StatedWindows,
 };

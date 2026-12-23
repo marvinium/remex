@@ -5,9 +5,8 @@ use crate::agent::Config;
 
 use super::wiring::wire_agent;
 
-pub(super) async fn run_status(config: &Config, project: &Path, json: bool) -> i32 {
-    let wired = wire_agent(project, config, false, []).await;
+pub(super) fn run_status(config: &Config, project: &Path, json: bool) -> i32 {
+    let wired = wire_agent(project, config, false, []);
     let snapshot = status_snapshot(config, config.model(), project, wired.warnings);
-    wired.mcp.shutdown().await;
     super::args::emit(&snapshot, json)
 }

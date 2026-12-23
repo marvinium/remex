@@ -1,8 +1,7 @@
 use std::fmt;
 use std::path::Path;
 
-use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
-use base64::engine::DecodePaddingMode;
+use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
 use crate::agent::injection::empty_element;
@@ -115,22 +114,6 @@ pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((u32::try_from(size.width).ok()?, u32::try_from(size.height).ok()?))
 }
 
-const LENIENT: GeneralPurpose = GeneralPurpose::new(
-    &base64::alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
-        .with_decode_allow_trailing_bits(true),
-);
-
-pub fn encode_base64(bytes: &[u8]) -> String {
-    STANDARD.encode(bytes)
-}
-
-pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let compact: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    LENIENT.decode(compact).ok()
-}
-
 impl ImageData {
     pub fn from_bytes(name: impl Into<String>, bytes: &[u8]) -> Result<Self, ImageRejected> {
         let media_type = ImageMediaType::sniff(bytes).ok_or(ImageRejected::NotAnImage)?;
@@ -143,7 +126,7 @@ impl ImageData {
         }
         Ok(ImageData {
             media_type,
-            data: encode_base64(bytes),
+            data: STANDARD.encode(bytes),
             width,
             height,
             bytes: bytes.len(),
@@ -199,14 +182,6 @@ pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decode_base64_accepts_line_breaks_and_missing_padding_but_rejects_foreign_bytes() {
-        assert_eq!(decode_base64("Zm9v\nYmFy").as_deref(), Some(&b"foobar"[..]));
-        assert_eq!(decode_base64("Zg").as_deref(), Some(&b"f"[..]));
-        assert_eq!(decode_base64("Zm9v*"), None);
-        assert_eq!(decode_base64("Zg==Zg"), None);
-    }
 
     fn jpeg(width: u16, height: u16) -> Vec<u8> {
         let mut out = vec![0xFF, 0xD8];
@@ -364,7 +339,7 @@ mod tests {
         assert_eq!((image.width, image.height), (1024, 768));
         assert_eq!(image.bytes, raw.len());
         assert_eq!(image.name, "shot.png");
-        assert_eq!(decode_base64(&image.data).unwrap(), raw);
+        assert_eq!(STANDARD.decode(&image.data).unwrap(), raw);
     }
 
     #[test]

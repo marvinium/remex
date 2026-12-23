@@ -298,8 +298,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let config = home.path().join("remex/config.json");
         std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-        std::fs::write(&config, r#"{"mcp_servers": {"s": {"args": ["--token", "hunter2"]}}}"#)
-            .unwrap();
+        let body = r#"{"providers": {"gw": {"base_url": "https://u:hunter2@gw/v1"}}}"#;
+        std::fs::write(&config, body).unwrap();
         let cases = [
             (home.path().to_path_buf(), "remex/config.json"),
             (home.path().join("remex"), "../remex/config.json"),

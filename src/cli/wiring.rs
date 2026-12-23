@@ -1,11 +1,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::agent::mcp_startup::McpStartup;
 use crate::agent::output::startup_warnings;
 use crate::agent::{
-    build_backend, build_system_prompt, start_mcp, AgentConfig, BackendError, CompletionBackend,
-    Config, ScriptedBackend,
+    build_backend, build_system_prompt, AgentConfig, BackendError, CompletionBackend, Config,
+    ScriptedBackend,
 };
 
 use super::args::EXIT_USAGE;
@@ -13,17 +12,15 @@ use super::args::EXIT_USAGE;
 pub(super) fn load_config(model: Option<&str>) -> Result<Config, (i32, String)> {
     let mut config = Config::discover().map_err(|msg| (1, msg))?;
     config.apply_model_flag(model).map_err(|why| (EXIT_USAGE, format!("--model: {why}")))?;
-    config.validate_mcp().map_err(|msg| (1, msg))?;
     Ok(config)
 }
 
 pub(super) struct Wired {
     pub(super) agent_config: AgentConfig,
-    pub(super) mcp: McpStartup,
     pub(super) warnings: Vec<String>,
 }
 
-pub(super) async fn wire_agent(
+pub(super) fn wire_agent(
     project: &Path,
     config: &Config,
     look_up_windows: bool,
@@ -34,14 +31,9 @@ pub(super) async fn wire_agent(
     if look_up_windows {
         agent_config.stated_windows.look_up_in_background(&config.endpoint);
     }
-    let root = agent_config.project_root.clone();
-    let mcp = start_mcp(&mut agent_config.tools, config, &root).await;
     agent_config.system_prompt = system_prompt.text.clone();
-    let warnings = startup_warnings(
-        config,
-        system_prompt.warnings().into_iter().chain(mcp.warnings.clone()).chain(notes),
-    );
-    Wired { agent_config, mcp, warnings }
+    let warnings = startup_warnings(config, system_prompt.warnings().into_iter().chain(notes));
+    Wired { agent_config, warnings }
 }
 
 pub(super) fn backend_for(

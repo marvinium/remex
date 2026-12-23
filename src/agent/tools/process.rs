@@ -1,10 +1,9 @@
 use std::any::Any;
-use std::ffi::OsString;
 use std::io::PipeWriter;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Mutex, RwLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use process_wrap::tokio::{CommandWrap, ProcessSession};
@@ -13,8 +12,6 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-
-use crate::agent::mcp::{EXECUTABLE_ENV, SOCKET_ENV};
 
 const RUN_BY_AN_AGENT: (&str, &str) = ("AI_AGENT", "remex");
 const NONINTERACTIVE: [(&str, &str); 5] = [
@@ -34,16 +31,6 @@ const LONGEST_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 static LEDGER: Mutex<Option<Ledger>> = Mutex::new(None);
 
-static SESSION_ENV: RwLock<Vec<(&str, OsString)>> = RwLock::new(Vec::new());
-
-pub(crate) fn pass_to_every_child(vars: Vec<(&'static str, OsString)>) {
-    *SESSION_ENV.write().expect("no panic holds this lock") = vars;
-}
-
-fn session_env() -> Vec<(&'static str, OsString)> {
-    SESSION_ENV.read().expect("no panic holds this lock").clone()
-}
-
 pub(crate) fn record_groups_in(dir: &Path) {
     if std::fs::create_dir_all(dir).is_ok() {
         *LEDGER.lock().expect("no panic holds this lock") = Some(Ledger::at(dir));
@@ -60,7 +47,7 @@ impl Ledger {
         Self { dir: dir.into() }
     }
 
-    pub(crate) fn record(&self, leader: u32) {
+    fn record(&self, leader: u32) {
         let _ = std::fs::File::create(self.dir.join(leader.to_string()));
     }
 
@@ -86,7 +73,7 @@ impl Ledger {
     }
 }
 
-pub(crate) fn global_ledger() -> Option<Ledger> {
+fn global_ledger() -> Option<Ledger> {
     LEDGER.lock().expect("no panic holds this lock").clone()
 }
 
@@ -98,7 +85,7 @@ fn ledger_without_waiting(slot: &Mutex<Option<Ledger>>) -> Option<Ledger> {
     slot.try_lock().ok()?.clone()
 }
 
-pub(crate) fn signal_group(leader: u32, signal: Signal) {
+fn signal_group(leader: u32, signal: Signal) {
     if let Some(pid) = group_pid(leader) {
         let _ = kill_process_group(pid, signal);
     }
@@ -108,19 +95,19 @@ fn group_pid(leader: u32) -> Option<Pid> {
     i32::try_from(leader).ok().filter(|&id| id > 1).and_then(Pid::from_raw)
 }
 
-pub(crate) fn group_lives(leader: u32) -> bool {
+fn group_lives(leader: u32) -> bool {
     group_pid(leader).is_some_and(|pid| test_kill_process_group(pid).is_ok())
 }
 
 #[derive(Debug)]
-pub(crate) struct Group {
-    pub(crate) leader: u32,
-    pub(crate) ledger: Option<Ledger>,
-    pub(crate) live: bool,
+struct Group {
+    leader: u32,
+    ledger: Option<Ledger>,
+    live: bool,
 }
 
 impl Group {
-    pub(crate) fn settle(&mut self) {
+    fn settle(&mut self) {
         self.live = false;
         if let Some(ledger) = &self.ledger {
             ledger.remove(self.leader);
@@ -175,18 +162,13 @@ impl Drop for Running {
 
 impl Running {
     pub(crate) fn spawn(script: &str, cwd: &Path) -> std::io::Result<Self> {
-        Self::spawn_with(script, cwd, global_ledger(), session_env())
+        Self::spawn_with(script, cwd, global_ledger())
     }
 
-    fn spawn_with(
-        script: &str,
-        cwd: &Path,
-        ledger: Option<Ledger>,
-        env: Vec<(&'static str, OsString)>,
-    ) -> std::io::Result<Self> {
+    fn spawn_with(script: &str, cwd: &Path, ledger: Option<Ledger>) -> std::io::Result<Self> {
         let (output, writer) = std::io::pipe()?;
         let output = ChildStdout::from_std(std::process::ChildStdout::from(OwnedFd::from(output)))?;
-        let child = spawn_in_own_session(script, cwd, writer, env)?;
+        let child = spawn_in_own_session(script, cwd, writer)?;
         let leader = child.id().ok_or_else(|| std::io::Error::other("the shell ended at once"))?;
         if let Some(ledger) = &ledger {
             ledger.record(leader);
@@ -261,12 +243,7 @@ impl Running {
     }
 }
 
-fn spawn_in_own_session(
-    script: &str,
-    cwd: &Path,
-    output: PipeWriter,
-    env: Vec<(&'static str, OsString)>,
-) -> std::io::Result<Child> {
+fn spawn_in_own_session(script: &str, cwd: &Path, output: PipeWriter) -> std::io::Result<Child> {
     let stdout = output.try_clone()?;
     let mut command = CommandWrap::with_new("sh", |command| {
         command
@@ -275,9 +252,6 @@ fn spawn_in_own_session(
             .current_dir(cwd)
             .env(RUN_BY_AN_AGENT.0, RUN_BY_AN_AGENT.1)
             .envs(NONINTERACTIVE)
-            .env_remove(EXECUTABLE_ENV)
-            .env_remove(SOCKET_ENV)
-            .envs(env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(output);
@@ -387,7 +361,7 @@ mod tests {
 
     async fn ran(script: &str, cwd: &Path, timeout: Option<Duration>) -> (Ended, String, Duration) {
         let started = Instant::now();
-        let mut running = Running::spawn_with(script, cwd, None, Vec::new()).unwrap();
+        let mut running = Running::spawn_with(script, cwd, None).unwrap();
         let mut text = String::new();
         let ended = running
             .run(timeout, |piece| {
@@ -470,23 +444,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_session_env_reaches_the_command_beside_the_agent_marker() {
-        let dir = tempfile::tempdir().unwrap();
-        let env = vec![("REMEX_MCP_SOCKET", OsString::from("/tmp/remex-1.sock"))];
-        let script = r#"printf '%s %s\n' "$AI_AGENT" "$REMEX_MCP_SOCKET""#;
-        let mut running = Running::spawn_with(script, dir.path(), None, env).unwrap();
-        let mut text = String::new();
-        running
-            .run(None, |piece| {
-                text.push_str(piece);
-                true
-            })
-            .await
-            .unwrap();
-        assert_eq!(text, "remex /tmp/remex-1.sock\n");
-    }
-
-    #[tokio::test]
     async fn a_timeout_stops_the_whole_group_and_keeps_what_was_printed() {
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("child.pid");
@@ -512,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn a_sink_that_has_enough_halts_the_command() {
         let dir = tempfile::tempdir().unwrap();
-        let mut running = Running::spawn_with("yes", dir.path(), None, Vec::new()).unwrap();
+        let mut running = Running::spawn_with("yes", dir.path(), None).unwrap();
         let mut seen = 0;
         let ended = running
             .run(None, |_| {
@@ -544,7 +501,7 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let script = r#"awk 'BEGIN { s = sprintf("%99s", ""); gsub(/ /, "a", s); for (i = 0; i < 4000; i++) print s }'"#;
-        let mut running = Running::spawn_with(script, dir.path(), None, Vec::new()).unwrap();
+        let mut running = Running::spawn_with(script, dir.path(), None).unwrap();
         let mut text = String::new();
         let ended = running
             .run(None, |piece| {
@@ -582,8 +539,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("groups")).unwrap();
         let pidfile = dir.path().join("child.pid");
         let script = format!("sleep 30 & echo $! > {}; wait", pidfile.display());
-        let running =
-            Running::spawn_with(&script, dir.path(), Some(ledger.clone()), Vec::new()).unwrap();
+        let running = Running::spawn_with(&script, dir.path(), Some(ledger.clone())).unwrap();
         assert_eq!(ledger.leaders(), [running.group.leader]);
         let grandchild = pid_in(&pidfile).await;
         drop(running);
@@ -602,7 +558,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger = Ledger::at(dir.path());
         let mut running =
-            Running::spawn_with("sleep 0.2", dir.path(), Some(ledger.clone()), Vec::new()).unwrap();
+            Running::spawn_with("sleep 0.2", dir.path(), Some(ledger.clone())).unwrap();
         assert_eq!(ledger.leaders(), [running.group.leader]);
         let ended = running.run(None, |_| true).await.unwrap();
         assert_eq!(exit_code(ended), Some(0));
@@ -612,7 +568,7 @@ mod tests {
     #[tokio::test]
     async fn the_command_leads_its_own_session_and_group_apart_from_remex() {
         let dir = tempfile::tempdir().unwrap();
-        let mut running = Running::spawn_with("sleep 5", dir.path(), None, Vec::new()).unwrap();
+        let mut running = Running::spawn_with("sleep 5", dir.path(), None).unwrap();
         let leader = Pid::from_raw(running.group.leader as i32);
         assert_eq!(rustix::process::getsid(leader).unwrap(), leader.unwrap());
         assert_eq!(rustix::process::getpgid(leader).unwrap(), leader.unwrap());

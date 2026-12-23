@@ -6,7 +6,6 @@ mod console_input;
 mod endpoint_model;
 mod inert_text;
 mod line_start;
-mod mcp_call;
 mod program_resume;
 mod program_status;
 mod run;
